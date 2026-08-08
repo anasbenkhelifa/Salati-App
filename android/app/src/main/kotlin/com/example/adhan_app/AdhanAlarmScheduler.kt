@@ -383,30 +383,109 @@ object AdhanAlarmScheduler {
     }
     
     /**
-     * Schedule the next upcoming prayer alarm from cache
+     * How far an alarm may fire from the time the cache currently gives for
+     * that prayer before it is treated as a leftover from an old set of times.
+     *
+     * Generous on the late side because Doze and OEM battery managers routinely
+     * defer exact alarms by a few minutes; AlarmManager never fires early, so
+     * anything meaningfully early is already suspect.
      */
-    fun scheduleNextAlarm(context: Context) {
+    private const val STALE_ALARM_LATE_TOLERANCE_MS = 30 * 60 * 1000L
+    private const val STALE_ALARM_EARLY_TOLERANCE_MS = 2 * 60 * 1000L
+
+    /**
+     * Whether a firing alarm still agrees with the cached prayer times.
+     *
+     * An alarm is armed minutes-to-hours ahead, and the times underneath it can
+     * change in between (timezone correction, method change, a location update,
+     * a refreshed cache). A leftover alarm from the old set would otherwise play
+     * a full Adhan at a time that is not a prayer time at all. Checks yesterday,
+     * today and tomorrow because the tomorrow-Fajr fallback deliberately targets
+     * the next day.
+     */
+    fun isAlarmStillValid(context: Context, prayerId: Int, firedAt: Long): Boolean {
+        if (prayerId !in 0..4) return true
+        val prayerName = prayerNames[prayerId]
+
+        var closestDelta = Long.MAX_VALUE
+        for (dayOffset in -1..1) {
+            val cal = nowInPrayerZone(context).apply {
+                add(Calendar.DAY_OF_MONTH, dayOffset)
+            }
+            val timings = getTimingsForDate(context, cal) ?: continue
+            val timeStr = timings[prayerName]
+            if (timeStr.isNullOrEmpty()) continue
+
+            val parts = timeStr.split(":")
+            if (parts.size < 2) continue
+            val hour = parts[0].trim().split(" ")[0].toIntOrNull() ?: continue
+            val minute = parts[1].trim().split(" ")[0].toIntOrNull() ?: continue
+
+            val target = nowInPrayerZone(context).apply {
+                add(Calendar.DAY_OF_MONTH, dayOffset)
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, minute)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+
+            val delta = firedAt - target
+            if (kotlin.math.abs(delta) < kotlin.math.abs(closestDelta)) {
+                closestDelta = delta
+            }
+        }
+
+        if (closestDelta == Long.MAX_VALUE) {
+            // No cached time to check against — don't suppress a real Adhan.
+            Log.d(TAG, "No cached time for $prayerName, allowing alarm")
+            return true
+        }
+
+        val valid = closestDelta <= STALE_ALARM_LATE_TOLERANCE_MS &&
+            closestDelta >= -STALE_ALARM_EARLY_TOLERANCE_MS
+        if (!valid) {
+            Log.w(
+                TAG,
+                "Stale alarm for $prayerName: fired ${closestDelta / 60000} min " +
+                    "from the cached time, suppressing"
+            )
+        }
+        return valid
+    }
+
+    /**
+     * Schedule the next upcoming prayer alarm from cache.
+     *
+     * [justFiredPrayerId] is excluded outright: this runs from the alarm
+     * receiver, and if the cached times shifted later while the old alarm was
+     * pending, the prayer that just fired can still look "upcoming" and get
+     * re-armed — firing a second Adhan for the same prayer.
+     */
+    fun scheduleNextAlarm(context: Context, justFiredPrayerId: Int = -1) {
         Log.d(TAG, "Scheduling next alarm from cache...")
 
-        val timings = getTimingsForDate(context, Calendar.getInstance())
+        val timings = getTimingsForDate(context, nowInPrayerZone(context))
         if (timings == null) {
             Log.w(TAG, "No cached prayer times, cannot schedule")
             return
         }
-        
+
         val now = System.currentTimeMillis()
         var nextPrayerId = -1
         var nextPrayerTime = Long.MAX_VALUE
         var nextPrayerName = ""
         var nextPrayerTimeStr = ""
-        
-        // Find the next upcoming prayer
+
+        // Small lead time so a prayer sitting exactly on "now" can't be re-armed.
+        val earliest = now + 60_000L
+
         for (i in 0..4) {
+            if (i == justFiredPrayerId) continue
             val prayerName = prayerNames[i]
             val timeStr = timings[prayerName] ?: continue
-            val prayerEpoch = parseTimeToEpoch(timeStr)
-            
-            if (prayerEpoch > now && prayerEpoch < nextPrayerTime) {
+            val prayerEpoch = parseTimeToEpoch(context, timeStr)
+
+            if (prayerEpoch > earliest && prayerEpoch < nextPrayerTime) {
                 nextPrayerId = i
                 nextPrayerTime = prayerEpoch
                 nextPrayerName = prayerName
@@ -441,7 +520,7 @@ object AdhanAlarmScheduler {
     fun scheduleAllTodayAlarms(context: Context) {
         Log.d(TAG, "Scheduling all today's alarms from cache...")
 
-        val timings = getTimingsForDate(context, Calendar.getInstance())
+        val timings = getTimingsForDate(context, nowInPrayerZone(context))
         if (timings == null) {
             Log.w(TAG, "No cached prayer times")
             return
@@ -449,20 +528,32 @@ object AdhanAlarmScheduler {
         
         val now = System.currentTimeMillis()
         var scheduledCount = 0
-        
+        var clearedCount = 0
+
         for (i in 0..4) {
             val prayerName = prayerNames[i]
             val timeStr = timings[prayerName] ?: continue
-            val prayerEpoch = parseTimeToEpoch(timeStr)
-            
-            // Only schedule future prayers
+            val prayerEpoch = parseTimeToEpoch(context, timeStr)
+
             if (prayerEpoch > now) {
+                // FLAG_UPDATE_CURRENT replaces the slot in place, so re-arming
+                // never leaves a gap.
                 scheduleAlarm(context, i, prayerName, timeStr, prayerEpoch)
                 scheduledCount++
+            } else {
+                // This prayer has passed, so it must NOT stay armed. Times can
+                // move between two runs — a stale cache, a corrected timezone, a
+                // method change — and this loop used to just skip past prayers,
+                // leaving whatever was armed for them in the old frame alive.
+                // That is what fired an Adhan at 17:41 for an Asr the cache
+                // placed at 16:28, with its pre-Adhan 15 minutes earlier.
+                cancelAlarm(context, i)
+                cancelPreAdhanAlarm(context, i)
+                clearedCount++
             }
         }
 
-        Log.d(TAG, "Scheduled $scheduledCount alarms for today")
+        Log.d(TAG, "Scheduled $scheduledCount alarms for today, cleared $clearedCount stale")
 
         // Keep the overnight fallback armed for tomorrow's Fajr (the real Fajr
         // alarm scheduled above only covers today)
@@ -478,9 +569,38 @@ object AdhanAlarmScheduler {
      * Fallback: the legacy single-day cache projected onto the requested
      * date (the pre-multi-day behavior, ~1 min drift per unopened day).
      */
+    /**
+     * The timezone the cached prayer times were calculated for.
+     *
+     * Flutter writes wall-clock "HH:mm" strings for the *location's* zone. The
+     * device zone is usually the same, but not for a manually picked city or a
+     * traveller, and building Calendars with the device default put alarms and
+     * the countdown hours out. Falls back to the device zone when the key is
+     * missing (pre-v2 cache).
+     */
+    fun prayerTimeZone(context: Context): TimeZone {
+        val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val name = prefs.getString("flutter.cached_timezone", null)
+        if (name.isNullOrEmpty()) return TimeZone.getDefault()
+        val zone = TimeZone.getTimeZone(name)
+        // getTimeZone() silently returns GMT for an unknown id — don't let that
+        // masquerade as a real answer.
+        if (zone.id == "GMT" && name != "GMT" && name != "UTC") {
+            Log.w(TAG, "Unknown timezone id '$name', using device default")
+            return TimeZone.getDefault()
+        }
+        return zone
+    }
+
+    /** `Calendar.getInstance()` in the prayer-times zone. */
+    fun nowInPrayerZone(context: Context): Calendar =
+        Calendar.getInstance(prayerTimeZone(context))
+
     fun getTimingsForDate(context: Context, date: Calendar): Map<String, String>? {
         val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-        val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date.time)
+        val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = prayerTimeZone(context)
+        }.format(date.time)
 
         val byDateJson = prefs.getString("flutter.cached_prayer_times_by_date", null)
         if (!byDateJson.isNullOrEmpty()) {
@@ -534,12 +654,12 @@ object AdhanAlarmScheduler {
     /**
      * Parse time string (HH:mm) to epoch millis for today
      */
-    private fun parseTimeToEpoch(timeStr: String): Long {
+    private fun parseTimeToEpoch(context: Context, timeStr: String): Long {
         return try {
             val parts = timeStr.split(":")
             if (parts.size < 2) return 0
             
-            val cal = Calendar.getInstance()
+            val cal = nowInPrayerZone(context)
             cal.set(Calendar.HOUR_OF_DAY, parts[0].toInt())
             cal.set(Calendar.MINUTE, parts[1].toInt())
             cal.set(Calendar.SECOND, 0)
@@ -555,12 +675,12 @@ object AdhanAlarmScheduler {
     /**
      * Parse time string (HH:mm) to epoch millis for tomorrow
      */
-    private fun parseTimeToTomorrowEpoch(timeStr: String): Long {
+    private fun parseTimeToTomorrowEpoch(context: Context, timeStr: String): Long {
         return try {
             val parts = timeStr.split(":")
             if (parts.size < 2) return 0
             
-            val cal = Calendar.getInstance()
+            val cal = nowInPrayerZone(context)
             cal.add(Calendar.DAY_OF_MONTH, 1) // Tomorrow
             cal.set(Calendar.HOUR_OF_DAY, parts[0].toInt())
             cal.set(Calendar.MINUTE, parts[1].toInt())
@@ -583,7 +703,7 @@ object AdhanAlarmScheduler {
 
         // Use tomorrow's exact entry from the multi-day cache when available;
         // the legacy fallback inside getTimingsForDate projects today's time
-        val tomorrowCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, 1) }
+        val tomorrowCal = nowInPrayerZone(context).apply { add(Calendar.DAY_OF_MONTH, 1) }
         val timings = getTimingsForDate(context, tomorrowCal)
         if (timings == null) {
             Log.w(TAG, "No cached prayer times for tomorrow's Fajr")
@@ -596,7 +716,7 @@ object AdhanAlarmScheduler {
             return
         }
         
-        val tomorrowFajrEpoch = parseTimeToTomorrowEpoch(fajrTimeStr)
+        val tomorrowFajrEpoch = parseTimeToTomorrowEpoch(context, fajrTimeStr)
         if (tomorrowFajrEpoch <= System.currentTimeMillis()) {
             Log.w(TAG, "Tomorrow's Fajr time calculation failed")
             return
@@ -605,7 +725,7 @@ object AdhanAlarmScheduler {
         val requestCode = TOMORROW_FAJR_REQUEST_CODE
 
         val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val tomorrow = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, 1) }
+        val tomorrow = nowInPrayerZone(context).apply { add(Calendar.DAY_OF_MONTH, 1) }
         val occurrenceKey = "Fajr_${dateFormat.format(tomorrow.time)}"
         
         val intent = Intent(context, AdhanAlarmReceiver::class.java).apply {

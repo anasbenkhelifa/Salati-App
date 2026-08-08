@@ -157,7 +157,7 @@ class LiveNotificationProvider extends ChangeNotifier {
 
     final method = await _cacheService.loadMethod();
     final madhab = await _cacheService.loadMadhab();
-    final elevation = cached?.elevation ?? 0;
+    final iso = cached?.isoCountryCode ?? '';
     final today = DateTime.now();
     final tomorrow = today.add(const Duration(days: 1));
 
@@ -168,7 +168,7 @@ class LiveNotificationProvider extends ChangeNotifier {
         method: method,
         madhab: madhab,
         date: today,
-        elevation: elevation,
+        isoCountryCode: iso,
       );
 
       // Always compute tomorrow's timings (offline calculation) so the
@@ -179,7 +179,7 @@ class LiveNotificationProvider extends ChangeNotifier {
         method: method,
         madhab: madhab,
         date: tomorrow,
-        elevation: elevation,
+        isoCountryCode: iso,
       );
 
       debugPrint('[LiveNotificationProvider] Timings loaded');

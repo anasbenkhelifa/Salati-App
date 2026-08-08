@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    RTL twin of notification_prayer_status.xml, used when the app language is
+    Arabic.
+
+    A RemoteViews layout inflates with SystemUI's layout direction, which
+    follows the *system* locale — not the app's. On an English phone running the
+    app in Arabic the row therefore packed its children against the left edge
+    while the full-width title, resolving its own direction from the Arabic text
+    it contains, sat on the right: the two lines ended up on opposite sides of
+    the notification.
+
+    Forcing layoutDirection="rtl" here — rather than relying on a -ldrtl
+    resource qualifier, which would follow the system locale again — lays the
+    row out right-to-left so it starts at the same edge as the title. Child
+    order is unchanged: under RTL the first child is drawn rightmost, giving
+    prayer, time, separator, countdown when read right to left.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layoutDirection="rtl"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/notif_title"
+        style="@style/TextAppearance.Compat.Notification.Title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="start"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/notif_prayer"
+            style="@style/TextAppearance.Compat.Notification"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1" />
+
+        <TextView
+            android:id="@+id/notif_time"
+            style="@style/TextAppearance.Compat.Notification"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:maxLines="1"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/notif_separator"
+            style="@style/TextAppearance.Compat.Notification"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_marginEnd="6dp"
+            android:maxLines="1"
+            android:text="|" />
+
+        <!-- The countdown is "- HH:MM:SS". Its leading sign and digits are
+             direction-neutral, so an RTL paragraph would reorder them; pin it
+             to LTR so it always reads as a clock. -->
+        <TextView
+            android:id="@+id/notif_countdown"
+            style="@style/TextAppearance.Compat.Notification"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:textDirection="ltr"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

@@ -14,6 +14,7 @@ class CachedAppState {
   final String cityAr;
   final String countryEn;
   final String countryAr;
+  final String isoCountryCode;
   final AlAdhanResponse? prayerTimes;
   final String prayerTimesDate; // yyyy-MM-dd
   final CalculationMethodId method;
@@ -29,6 +30,7 @@ class CachedAppState {
     required this.cityAr,
     required this.countryEn,
     required this.countryAr,
+    this.isoCountryCode = '',
     required this.prayerTimes,
     required this.prayerTimesDate,
     required this.method,
@@ -73,6 +75,12 @@ class PrayerTimesCacheService {
   static const _keyCityAr = 'cached_city_ar';
   static const _keyCountryEn = 'cached_country_en';
   static const _keyCountryAr = 'cached_country_ar';
+  // Drives both timezone resolution and calculation-method auto-detect, so it
+  // has to survive a restart — see the v2 migration note below.
+  static const _keyIsoCountryCode = 'cached_iso_country_code';
+  // Resolved IANA zone, mirrored for the Kotlin alarm/notification side so it
+  // builds Calendars in the location's zone rather than the device's.
+  static const _keyTimezone = 'cached_timezone';
   static const _keyPrayerTimesJson = 'cached_prayer_times_json';
   static const _keyPrayerTimesDate = 'cached_prayer_times_date';
   static const _keyPrayerTimesByDate = 'cached_prayer_times_by_date';
@@ -95,7 +103,7 @@ class PrayerTimesCacheService {
   // migration block in migrateIfNeeded() so a returning user's stale cache is
   // remapped/cleared instead of silently breaking.
   static const _keySchemaVersion = 'cache_schema_version';
-  static const int _currentSchemaVersion = 1;
+  static const int _currentSchemaVersion = 2;
 
   SharedPreferences? _prefs;
 
@@ -117,6 +125,19 @@ class PrayerTimesCacheService {
     // stored == 0 → fresh install or a pre-versioning build; nothing to migrate
     // yet. Future format changes add `if (stored < N) { ...remap/clear... }`
     // blocks here, in order, before stamping the current version.
+
+    if (stored > 0 && stored < 2) {
+      // v2 corrects the timezone resolution (Algiers was being treated as
+      // Europe/Madrid), the DST-transition offset, and the high-latitude rule.
+      // Every cached time — including the 30-day window the native alarm
+      // scheduler reads — was computed by the old code, so drop it all and
+      // force a recalculation instead of letting wrong times persist.
+      await prefs.remove(_keyPrayerTimesJson);
+      await prefs.remove(_keyPrayerTimesByDate);
+      await prefs.remove(_keyPrayerTimesDate);
+      debugPrint('[PrayerTimesCacheService] v2: cleared stale prayer times');
+    }
+
     debugPrint('[PrayerTimesCacheService] cache schema $stored -> '
         '$_currentSchemaVersion');
     await prefs.setInt(_keySchemaVersion, _currentSchemaVersion);
@@ -148,6 +169,7 @@ class PrayerTimesCacheService {
     required String cityAr,
     required String countryEn,
     required String countryAr,
+    String isoCountryCode = '',
     required AlAdhanResponse prayerTimes,
     required String prayerTimesDate,
     required CalculationMethodId method,
@@ -163,6 +185,10 @@ class PrayerTimesCacheService {
     await prefs.setString(_keyCityAr, cityAr);
     await prefs.setString(_keyCountryEn, countryEn);
     await prefs.setString(_keyCountryAr, countryAr);
+    if (isoCountryCode.isNotEmpty) {
+      await prefs.setString(_keyIsoCountryCode, isoCountryCode.toUpperCase());
+    }
+    await prefs.setString(_keyTimezone, prayerTimes.meta.timezone);
     await prefs.setString(
       _keyPrayerTimesJson,
       jsonEncode(prayerTimes.toJson()),
@@ -204,6 +230,7 @@ class PrayerTimesCacheService {
     final cityAr = prefs.getString(_keyCityAr) ?? '';
     final countryEn = prefs.getString(_keyCountryEn) ?? '';
     final countryAr = prefs.getString(_keyCountryAr) ?? '';
+    final isoCountryCode = prefs.getString(_keyIsoCountryCode) ?? '';
     final prayerTimesJson = prefs.getString(_keyPrayerTimesJson);
     final prayerTimesDate = prefs.getString(_keyPrayerTimesDate) ?? '';
     final methodId = prefs.getInt(_keyMethodId) ?? 3;
@@ -245,6 +272,7 @@ class PrayerTimesCacheService {
       cityAr: cityAr,
       countryEn: countryEn,
       countryAr: countryAr,
+      isoCountryCode: isoCountryCode,
       prayerTimes: prayerTimes,
       prayerTimesDate: prayerTimesDate,
       method: method,
@@ -254,11 +282,22 @@ class PrayerTimesCacheService {
     );
   }
 
+  /// Persist the resolved IANA zone so the Kotlin side can build Calendars in
+  /// the location's timezone instead of the device's.
+  Future<void> saveTimezone(String tzName) async {
+    if (tzName.isEmpty) return;
+    final prefs = await _preferences;
+    await prefs.setString(_keyTimezone, tzName);
+  }
+
   /// Update only prayer times in cache (for daily refresh using cached location)
   Future<void> updatePrayerTimes({
     required AlAdhanResponse prayerTimes,
     required String prayerTimesDate,
   }) async {
+    // Keep the mirrored zone in step with the times it belongs to — the Kotlin
+    // scheduler reads it to build Calendars in the right timezone.
+    await saveTimezone(prayerTimes.meta.timezone);
     final prefs = await _preferences;
     await prefs.setString(
       _keyPrayerTimesJson,
@@ -465,12 +504,15 @@ class PrayerTimesCacheService {
     required String cityEn,
     required String countryAr,
     required String countryEn,
+    String isoCountryCode = '',
   }) async {
     final prefs = await _preferences;
     await prefs.setDouble(_keyLat, lat);
     await prefs.setDouble(_keyLng, lng);
-    // No GPS altitude for a manually picked city → no horizon-dip correction.
     await prefs.setDouble(_keyElevation, 0);
+    if (isoCountryCode.isNotEmpty) {
+      await prefs.setString(_keyIsoCountryCode, isoCountryCode.toUpperCase());
+    }
     await prefs.setString(_keyCityAr, cityAr);
     await prefs.setString(_keyCityEn, cityEn);
     await prefs.setString(_keyCountryAr, countryAr);

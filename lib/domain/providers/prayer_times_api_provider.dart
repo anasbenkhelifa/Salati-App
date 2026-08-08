@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:timezone/timezone.dart' as tz;
 import '../../data/services/prayer_times_api_service.dart';
 import '../../data/services/prayer_times_cache_service.dart';
 import '../../data/services/bilingual_location_service.dart';
@@ -44,7 +45,6 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   // Location (from cache)
   double? _latitude;
   double? _longitude;
-  double _elevation = 0; // GPS altitude in metres, for horizon-dip correction
   String _cityEn = '';
   String _cityAr = '';
   String _countryEn = '';
@@ -171,11 +171,27 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   String get locationNameEn => getLocationName(false);
   String get locationNameAr => getLocationName(true);
 
+  /// "Now" in the timezone of the location the times were calculated for.
+  ///
+  /// The cached strings are wall-clock times at that location. Comparing them
+  /// against a bare `DateTime.now()` silently assumed the device sits in the
+  /// same zone, which breaks for anyone who picked a city manually or is
+  /// travelling.
+  DateTime get _nowAtLocation {
+    final tzName = _response?.meta.timezone ?? '';
+    if (tzName.isEmpty) return DateTime.now();
+    try {
+      return tz.TZDateTime.now(tz.getLocation(tzName));
+    } catch (_) {
+      return DateTime.now();
+    }
+  }
+
   /// Get next prayer index (0=fajr, 1=dhuhr, 2=asr, 3=maghrib, 4=isha)
   int get nextPrayerIndex {
     if (_response == null) return 0;
 
-    final now = DateTime.now();
+    final now = _nowAtLocation;
     final times = _parsedTimes;
 
     for (int i = 0; i < times.length; i++) {
@@ -191,7 +207,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   List<DateTime> get _parsedTimes {
     if (_response == null) return [];
 
-    final today = DateTime.now();
+    final today = _nowAtLocation;
     final timings = _response!.timings;
 
     return [
@@ -222,7 +238,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   Duration getCountdown() {
     if (_response == null) return Duration.zero;
 
-    final now = DateTime.now();
+    final now = _nowAtLocation;
     final times = _parsedTimes;
 
     for (final time in times) {
@@ -319,11 +335,15 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     // Set cached values IMMEDIATELY
     _latitude = cached.latitude;
     _longitude = cached.longitude;
-    _elevation = cached.elevation;
     _cityEn = cached.cityEn;
     _cityAr = cached.cityAr;
     _countryEn = cached.countryEn;
     _countryAr = cached.countryAr;
+    // Without this the code fell back to its 'DZ' default on every restart, so
+    // the "Automatic" method button handed everyone the Algeria method.
+    if (cached.isoCountryCode.isNotEmpty) {
+      _isoCountryCode = cached.isoCountryCode;
+    }
     _method = cached.method;
     _isManualMethod = cached.isManualMethod;
     _madhab = cached.madhab;
@@ -389,7 +409,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
           method: _method,
           madhab: _madhab,
           date: date,
-          elevation: _elevation,
+          isoCountryCode: _isoCountryCode,
         );
         byDate[dateFormat.format(date)] = {
           'Fajr': response.timings.fajr,
@@ -428,7 +448,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
         method: _method,
         madhab: _madhab,
         date: DateTime.now(),
-        elevation: _elevation,
+        isoCountryCode: _isoCountryCode,
       );
 
       _response = response;
@@ -581,9 +601,8 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
 
       _latitude = position.latitude;
       _longitude = position.longitude;
-      _elevation = position.altitude; // metres above sea level (for horizon dip)
       debugPrint(
-        '[PrayerTimesApiProvider] Got position: $_latitude, $_longitude, alt=${_elevation}m',
+        '[PrayerTimesApiProvider] Got position: $_latitude, $_longitude',
       );
 
       // OPTIMIZATION: Resolve location first to get country code
@@ -618,7 +637,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
           method: _method,
           madhab: _madhab,
           date: DateTime.now(),
-          elevation: _elevation,
+          isoCountryCode: _isoCountryCode,
         ),
         // 2. Qibla (from IslamicAPI - included in prayer times response but fetch separately for reliability)
         _qiblaApiService.fetchQiblaDirection(
@@ -641,7 +660,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       await _cacheService.saveAppState(
         latitude: position.latitude,
         longitude: position.longitude,
-        elevation: _elevation,
+        isoCountryCode: _isoCountryCode,
         cityEn: _cityEn,
         cityAr: _cityAr,
         countryEn: _countryEn,
@@ -747,7 +766,6 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
 
       _latitude = position.latitude;
       _longitude = position.longitude;
-      _elevation = position.altitude; // metres above sea level (for horizon dip)
 
       // OPTIMIZATION: Resolve location first to get country code
       final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
@@ -781,7 +799,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
           method: _method,
           madhab: _madhab,
           date: DateTime.now(),
-          elevation: _elevation,
+          isoCountryCode: _isoCountryCode,
         ),
         // 2. Qibla
         _qiblaApiService.fetchQiblaDirection(
@@ -805,7 +823,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       _cacheService.saveAppState(
         latitude: position.latitude,
         longitude: position.longitude,
-        elevation: _elevation,
+        isoCountryCode: _isoCountryCode,
         cityEn: _cityEn,
         cityAr: _cityAr,
         countryEn: _countryEn,
@@ -925,7 +943,6 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       // Update in-memory state
       _latitude = lat;
       _longitude = lng;
-      _elevation = 0; // manual city: no GPS altitude → no horizon-dip correction
       _cityAr = cityAr.isNotEmpty ? cityAr : cityEn;
       _cityEn = cityEn.isNotEmpty ? cityEn : cityAr;
       _countryAr = countryAr.isNotEmpty ? countryAr : countryEn;
@@ -952,6 +969,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
         cityEn: _cityEn,
         countryAr: _countryAr,
         countryEn: _countryEn,
+        isoCountryCode: _isoCountryCode,
       );
 
       // Fetch prayer times by coordinates

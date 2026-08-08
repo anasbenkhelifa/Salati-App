@@ -43,6 +43,17 @@ class PreAdhanReceiver : BroadcastReceiver() {
             Log.d(TAG, "Pre-adhan disabled, skipping notification")
             return
         }
+
+        // Only show the reminder if the prayer really is ~minutesUntil away in
+        // the current cache. A reminder armed against an older set of times
+        // otherwise announces "15 minutes to Dhuhr" long after Dhuhr has passed.
+        // The alarm is meant to land minutesUntil early, so shift the reference
+        // point forward by that much before checking.
+        val prayerInstant = System.currentTimeMillis() + minutesUntil * 60 * 1000L
+        if (!AdhanAlarmScheduler.isAlarmStillValid(context, prayerId, prayerInstant)) {
+            Log.w(TAG, "Stale pre-adhan for $prayerName, suppressing notification")
+            return
+        }
         
         // Get language preference
         val isArabic = prefs.getString("flutter.app_language", "ar") == "ar"

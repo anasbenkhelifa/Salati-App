@@ -865,7 +865,7 @@ class AdhanForegroundService : Service() {
 
         // Today's timings: exact per-date entry from the multi-day cache,
         // legacy single-day projection as fallback
-        val timings = AdhanAlarmScheduler.getTimingsForDate(this, Calendar.getInstance())
+        val timings = AdhanAlarmScheduler.getTimingsForDate(this, AdhanAlarmScheduler.nowInPrayerZone(this))
 
         if (timings == null) {
             // No cache - show setup message (plain template, no countdown row)
@@ -882,9 +882,9 @@ class AdhanForegroundService : Service() {
         val title = if (city.isNotEmpty()) "$city • $hijriDate" else hijriDate
 
         // Compute prayer status (tomorrow's entry feeds the post-Isha rollover)
-        val tomorrowCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, 1) }
+        val tomorrowCal = AdhanAlarmScheduler.nowInPrayerZone(this).apply { add(Calendar.DAY_OF_MONTH, 1) }
         val tomorrowTimings = AdhanAlarmScheduler.getTimingsForDate(this, tomorrowCal)
-        val now = Calendar.getInstance()
+        val now = AdhanAlarmScheduler.nowInPrayerZone(this)
         val prayerStatus = computePrayerStatus(timings, now, isArabic, tomorrowTimings)
         
         Log.d(TAG, "TICK: nextPrayer=${prayerStatus.prayerName}, remaining=${prayerStatus.countdown}, grace=${prayerStatus.isGrace}, warning=${prayerStatus.isWarning}")
@@ -913,7 +913,9 @@ class AdhanForegroundService : Service() {
      */
     private fun getHijriDateString(isArabic: Boolean): String {
         // --- 1. Primary: read today's per-date JSON cache entry ---
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = AdhanAlarmScheduler.prayerTimeZone(this@AdhanForegroundService)
+        }
         val todayKey = sdf.format(Date())
         val perDateJson = prefs.getString("flutter.hijri_date_$todayKey", null)
 
@@ -979,14 +981,14 @@ class AdhanForegroundService : Service() {
         val prayerKeys = arrayOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
         val prayerNames = if (isArabic) prayerNamesAr else prayerNamesEn
         
-        val today = Calendar.getInstance()
+        val zone = AdhanAlarmScheduler.prayerTimeZone(this)
         val prayerCalendars = prayerKeys.mapIndexed { index, key ->
             val timeStr = timings[key] ?: "12:00"
             val parts = timeStr.split(":")
             val hour = parts.getOrElse(0) { "12" }.trim().split(" ")[0].toIntOrNull() ?: 12
             val minute = parts.getOrElse(1) { "00" }.trim().split(" ")[0].toIntOrNull() ?: 0
             
-            Calendar.getInstance().apply {
+            Calendar.getInstance(zone).apply {
                 set(Calendar.HOUR_OF_DAY, hour)
                 set(Calendar.MINUTE, minute)
                 set(Calendar.SECOND, 0)
@@ -1041,7 +1043,7 @@ class AdhanForegroundService : Service() {
                 val parts = tomorrowFajrStr.split(":")
                 val hour = parts.getOrElse(0) { "5" }.trim().split(" ")[0].toIntOrNull() ?: 5
                 val minute = parts.getOrElse(1) { "0" }.trim().split(" ")[0].toIntOrNull() ?: 0
-                Calendar.getInstance().apply {
+                Calendar.getInstance(zone).apply {
                     add(Calendar.DAY_OF_YEAR, 1)
                     set(Calendar.HOUR_OF_DAY, hour)
                     set(Calendar.MINUTE, minute)
@@ -1149,7 +1151,17 @@ class AdhanForegroundService : Service() {
         // views, launchers that ignore custom views).
         val status = content.status
         if (status != null) {
-            val views = RemoteViews(packageName, R.layout.notification_prayer_status).apply {
+            // RemoteViews inflate with SystemUI's layout direction, which comes
+            // from the system locale. Pick the layout from the *app* language
+            // instead, so Arabic keeps the countdown row on the same edge as
+            // the title even on an English phone.
+            val isArabic = prefs.getString("flutter.app_language", "ar") == "ar"
+            val layoutRes = if (isArabic) {
+                R.layout.notification_prayer_status_rtl
+            } else {
+                R.layout.notification_prayer_status
+            }
+            val views = RemoteViews(packageName, layoutRes).apply {
                 setTextViewText(R.id.notif_title, title)
                 setTextViewText(R.id.notif_prayer, status.prayerName)
                 setTextViewText(R.id.notif_time, status.prayerTime)

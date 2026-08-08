@@ -1,10 +1,10 @@
-import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:adhan/adhan.dart';
 import 'package:intl/intl.dart';
 import 'package:timezone/timezone.dart' as tz;
-import 'package:lat_lng_to_timezone/lat_lng_to_timezone.dart' as tzmap;
 import 'package:hijri/hijri_calendar.dart';
+import 'hijri_date_service.dart';
+import 'timezone_resolver.dart';
 
 /// Legacy models kept for backwards compatibility with the app architecture
 class AlAdhanTimings {
@@ -151,6 +151,9 @@ enum CalculationMethodId {
   tehran(7, 'Tehran', 'طهران'),
   turkey(13, 'Turkey (Diyanet)', 'تركيا (ديانت)'),
   algeria(19, 'Algeria (Ministry of Religious Affairs)', 'الجزائر (وزارة الشؤون الدينية)'),
+  morocco(22, 'Morocco (Habous)', 'المغرب (الأوقاف والشؤون الإسلامية)'),
+  tunisia(23, 'Tunisia', 'تونس'),
+  russia(14, 'Spiritual Administration of Russia', 'الإدارة الدينية لمسلمي روسيا'),
   france(20, 'Grande Mosquée de Paris', 'مسجد باريس الكبير'),
   jakim(21, 'JAKIM (Malaysia)', 'جاكيم (ماليزيا)');
 
@@ -159,12 +162,49 @@ enum CalculationMethodId {
   final String nameAr;
   const CalculationMethodId(this.id, this.nameEn, this.nameAr);
 
-  /// Whether to apply the GPS-altitude horizon-dip correction. Methods that are
-  /// calibrated to an official published table (Algeria → MAWAQIT/Ministry) use
-  /// sea-level times by convention, so they opt out.
-  bool get appliesElevationCorrection => this != CalculationMethodId.algeria;
+  /// Number of minutes Imsak precedes Fajr. Saudi practice under Umm al-Qura is
+  /// a 30-minute precaution; the general convention elsewhere is 10.
+  int get imsakMinutesBeforeFajr =>
+      this == CalculationMethodId.ummAlQura ? 30 : 10;
 
-  CalculationParameters getParametersForDate(DateTime date) {
+  /// [hijriOffsetDays] mirrors the user's manual Hijri correction so the
+  /// Ramadan-only Isha interval flips on the same day the app displays as
+  /// 1 Ramadan, not a day either side of it.
+  CalculationParameters getParametersForDate(
+    DateTime date, {
+    int hijriOffsetDays = 0,
+  }) {
+    final params = _rawParametersForDate(date, hijriOffsetDays);
+    _applyHighLatitudeRule(params);
+    return params;
+  }
+
+  /// Bounds Fajr/Isha where the twilight angle is never reached.
+  ///
+  /// adhan defaults to `middle_of_the_night`, which clamps BOTH Fajr and Isha
+  /// to the exact midpoint of the night — in Northern Europe that put Fajr up
+  /// to ~3 hours out and, for roughly three weeks each June, printed Fajr and
+  /// Isha at the identical clock time (London showed 01:02 for both). Angle-
+  /// based is what AlAdhan and most prayer apps use by default and degrades
+  /// smoothly instead.
+  ///
+  /// The rule is only ever consulted as an outer bound, so at low latitudes —
+  /// where the angle is always reached — this changes nothing.
+  static void _applyHighLatitudeRule(CalculationParameters params) {
+    final ishaAngle = params.ishaAngle;
+    // twilight_angle divides by ishaAngle, so interval-based methods
+    // (Umm al-Qura, Qatar) would throw or divide by zero. Their Isha is a fixed
+    // offset from sunset anyway; only the Fajr bound matters, and one-seventh
+    // is the standard choice there.
+    params.highLatitudeRule = (ishaAngle == null || ishaAngle <= 0)
+        ? HighLatitudeRule.seventh_of_the_night
+        : HighLatitudeRule.twilight_angle;
+  }
+
+  CalculationParameters _rawParametersForDate(
+    DateTime date,
+    int hijriOffsetDays,
+  ) {
     switch (this) {
       case CalculationMethodId.mwl:
         return CalculationMethod.muslim_world_league.getParameters();
@@ -176,7 +216,9 @@ enum CalculationMethodId {
         final params = CalculationMethod.umm_al_qura.getParameters();
         params.ishaAngle = 0;
 
-        final hijri = HijriCalendar.fromDate(date);
+        final hijri = HijriCalendar.fromDate(
+          date.add(Duration(days: hijriOffsetDays)),
+        );
         final isRamadan = hijri.hMonth == 9;
         params.ishaInterval = isRamadan ? 120 : 90;
 
@@ -213,10 +255,40 @@ enum CalculationMethodId {
             isha: 1,
           ),
         );
+      case CalculationMethodId.morocco:
+        // Ministère des Habous et des Affaires Islamiques: 19°/17°.
+        return CalculationParameters(
+          fajrAngle: 19,
+          ishaAngle: 17,
+          methodAdjustments: PrayerAdjustments(dhuhr: 1),
+        );
+      case CalculationMethodId.tunisia:
+        return CalculationParameters(
+          fajrAngle: 18,
+          ishaAngle: 18,
+          methodAdjustments: PrayerAdjustments(dhuhr: 1),
+        );
+      case CalculationMethodId.russia:
+        return CalculationParameters(
+          fajrAngle: 16,
+          ishaAngle: 15,
+          methodAdjustments: PrayerAdjustments(dhuhr: 1),
+        );
       case CalculationMethodId.france:
-        return CalculationParameters(fajrAngle: 12, ishaAngle: 12);
+        // The `dhuhr: 1` precaution matches every table-backed method in the
+        // adhan package; without it these hand-built methods sat a minute
+        // ahead of the rest of the app.
+        return CalculationParameters(
+          fajrAngle: 12,
+          ishaAngle: 12,
+          methodAdjustments: PrayerAdjustments(dhuhr: 1),
+        );
       case CalculationMethodId.jakim:
-        return CalculationParameters(fajrAngle: 20, ishaAngle: 18);
+        return CalculationParameters(
+          fajrAngle: 20,
+          ishaAngle: 18,
+          methodAdjustments: PrayerAdjustments(dhuhr: 1),
+        );
     }
   }
 }
@@ -243,97 +315,123 @@ class PrayerTimesApiService {
     required CalculationMethodId method,
     required MadhabId madhab,
     DateTime? date,
-    double elevation = 0,
+    String? isoCountryCode,
   }) async {
     date ??= DateTime.now();
 
-    // Fix: Resolve offline timezone string precisely from lat/lng
-    String tzName = tzmap.latLngToTimezoneString(latitude, longitude);
-    if (tzName == 'unknown' || tzName.isEmpty) {
-      tzName = 'UTC'; // Fallback if absolutely necessary
-    }
-
-    // Get current offset for that timezone (this dynamically handles Daylight Savings Time)
+    final tzName = TimezoneResolver.resolve(
+      latitude,
+      longitude,
+      isoCountryCode: isoCountryCode,
+    );
     final location = tz.getLocation(tzName);
-    final nowTimezone = tz.TZDateTime.from(date, location);
-    final offsetSeconds = nowTimezone.timeZoneOffset.inSeconds;
 
-    final utcOffset = Duration(seconds: offsetSeconds);
-    
-    // We also want to correctly set the meta timezone to the resolved one
-    final metaTimezoneOffset = nowTimezone.timeZoneName;
+    // Callers pass the calendar day they want ("today", or day N of the offline
+    // window), so take its date parts verbatim — converting it as an instant
+    // would land on the previous day whenever the device sits west of the
+    // location. Anchor at noon: midnight can fall on the far side of a DST
+    // boundary and yield the wrong offset for the day being computed.
+    final localDay = DateTime(date.year, date.month, date.day);
+    final anchorOffset = tz.TZDateTime(
+      location,
+      localDay.year,
+      localDay.month,
+      localDay.day,
+      12,
+    ).timeZoneOffset;
 
     debugPrint('[PrayerTimesApiService] ========== OFFLINE CALCULATION ==========');
     debugPrint('[PrayerTimesApiService] Lat: $latitude, Lng: $longitude');
-    debugPrint('[PrayerTimesApiService] Timezone: $tzName (Offset: ${utcOffset.inHours}h ${utcOffset.inMinutes.remainder(60)}m)');
+    debugPrint('[PrayerTimesApiService] Timezone: $tzName '
+        '(anchor offset ${anchorOffset.inHours}h${anchorOffset.inMinutes.remainder(60)}m, '
+        'iso=${isoCountryCode ?? "-"})');
     debugPrint('[PrayerTimesApiService] Method: ${method.nameEn}, School: ${madhab.nameEn}');
 
+    final hijriOffset = await HijriDateService().getHijriOffset();
     final coordinates = Coordinates(latitude, longitude);
-    final params = method.getParametersForDate(date);
-    params.madhab = madhab.adhanMadhab;
 
-    // Calculate Prayer Times natively using explicit timezone offset
-    final dateComponents = DateComponents.from(date);
-    final prayers = PrayerTimes(coordinates, dateComponents, params, utcOffset: utcOffset);
+    CalculationParameters buildParams(DateTime forDate) =>
+        method.getParametersForDate(forDate, hijriOffsetDays: hijriOffset)
+          ..madhab = madhab.adhanMadhab;
 
-    // ── Altitude (horizon dip) correction ───────────────────────────────────
-    // The adhan package computes sunrise/sunset against a fixed sea-level
-    // horizon (sun centre at -0.833°). At altitude the visible horizon is
-    // depressed, so the sun is seen longer: sunrise is earlier and sunset
-    // (Maghrib) is later. Standard convention (PrayTimes/ITL): the extra
-    // depression is 0.0347·√(elevation_m) degrees. Only sunrise & Maghrib are
-    // affected — Dhuhr (transit), Asr (shadow) and the Fajr/Isha twilight
-    // angles are defined against the true horizon and stay unchanged.
-    DateTime sunriseTime = prayers.sunrise;
-    DateTime maghribTime = prayers.maghrib;
-    final elev = elevation.clamp(0.0, 9000.0);
-    if (elev > 1.0 && method.appliesElevationCorrection) {
-      try {
-        final dip = 0.0347 * sqrt(elev); // degrees
-        final elevParams = method.getParametersForDate(date);
-        elevParams.madhab = madhab.adhanMadhab;
-        // Recompute sunset at the depressed horizon via the maghribAngle lever.
-        elevParams.maghribAngle = (50.0 / 60.0) + dip;
-        final elevPrayers =
-            PrayerTimes(coordinates, dateComponents, elevParams, utcOffset: utcOffset);
-        final delta = elevPrayers.maghrib.difference(prayers.maghrib);
-        // Sanity guard: a genuine dip delay is small and positive.
-        if (delta.inSeconds > 0 && delta.inMinutes < 30) {
-          maghribTime = elevPrayers.maghrib;
-          // Sunrise shifts earlier by the same magnitude (symmetric about noon).
-          sunriseTime = prayers.sunrise.subtract(delta);
-        }
-      } catch (e) {
-        debugPrint('[PrayerTimesApiService] Elevation correction skipped: $e');
-      }
-    }
+    final dateComponents =
+        DateComponents(localDay.year, localDay.month, localDay.day);
+    final prayers = PrayerTimes(
+      coordinates,
+      dateComponents,
+      buildParams(localDay),
+      utcOffset: anchorOffset,
+    );
+
+    // adhan hands back wall-clock components produced with a single fixed
+    // offset. Strip that offset to recover the true instant.
+    DateTime instantOf(DateTime wall, Duration offset) => DateTime.utc(
+          wall.year,
+          wall.month,
+          wall.day,
+          wall.hour,
+          wall.minute,
+        ).subtract(offset);
+
+    /// One fixed offset for the whole day makes every prayer an hour wrong on a
+    /// DST-transition day (verified: London 2026-03-29 Dhuhr 12:06 vs the true
+    /// 13:06). Re-render each prayer through the tz database at its own instant
+    /// so the clock change lands exactly where it should.
+    DateTime atLocation(DateTime wall) =>
+        tz.TZDateTime.from(instantOf(wall, anchorOffset), location);
+
+    final fajrTime = atLocation(prayers.fajr);
+    final sunriseTime = atLocation(prayers.sunrise);
+    final dhuhrTime = atLocation(prayers.dhuhr);
+    final asrTime = atLocation(prayers.asr);
+    final maghribTime = atLocation(prayers.maghrib);
+    final ishaTime = atLocation(prayers.isha);
 
     final formatter = DateFormat('HH:mm');
 
-    // Calculate Midnight (between Maghrib and Fajr next day) natively if needed, 
-    // or estimate it (halfway between sunset and sunrise)
-    final tomorrow = date.add(const Duration(days: 1));
-    final tomorrowPrayers = PrayerTimes(coordinates, DateComponents.from(tomorrow), params, utcOffset: utcOffset);
-    
-    // In Islam, night usually starts at Maghrib and ends at Fajr. Midnight is halfway.
-    final nightDuration = tomorrowPrayers.fajr.difference(maghribTime);
-    final midnight = maghribTime.add(Duration(minutes: nightDuration.inMinutes ~/ 2));
+    // Midnight is the halfway point of the night: Maghrib → next day's Fajr.
+    // Tomorrow gets its own parameters — the Umm al-Qura Ramadan interval can
+    // flip between the two days.
+    final tomorrow = localDay.add(const Duration(days: 1));
+    final tomorrowOffset = tz.TZDateTime(
+      location,
+      tomorrow.year,
+      tomorrow.month,
+      tomorrow.day,
+      12,
+    ).timeZoneOffset;
+    final tomorrowPrayers = PrayerTimes(
+      coordinates,
+      DateComponents(tomorrow.year, tomorrow.month, tomorrow.day),
+      buildParams(tomorrow),
+      utcOffset: tomorrowOffset,
+    );
 
-    // Imsak is typically 10 minutes before Fajr
-    final imsak = prayers.fajr.subtract(const Duration(minutes: 10));
+    // Work in instants — the two days can sit on opposite sides of a DST change.
+    final maghribInstant = instantOf(prayers.maghrib, anchorOffset);
+    final nextFajrInstant = instantOf(tomorrowPrayers.fajr, tomorrowOffset);
+    final midnight = tz.TZDateTime.from(
+      maghribInstant.add(nextFajrInstant.difference(maghribInstant) ~/ 2),
+      location,
+    );
+
+    final imsak = fajrTime.subtract(
+      Duration(minutes: method.imsakMinutesBeforeFajr),
+    );
 
     final timings = AlAdhanTimings(
-      fajr: formatter.format(prayers.fajr),
+      fajr: formatter.format(fajrTime),
       sunrise: formatter.format(sunriseTime),
-      dhuhr: formatter.format(prayers.dhuhr),
-      asr: formatter.format(prayers.asr),
+      dhuhr: formatter.format(dhuhrTime),
+      asr: formatter.format(asrTime),
       maghrib: formatter.format(maghribTime),
-      isha: formatter.format(prayers.isha),
+      isha: formatter.format(ishaTime),
       imsak: formatter.format(imsak),
       midnight: formatter.format(midnight),
     );
 
-    final readableDate = DateFormat('dd MMM yyyy').format(date);
+    // Readable date follows the location's calendar day, not the device's.
+    final readableDate = DateFormat('dd MMM yyyy').format(localDay);
 
     return AlAdhanResponse(
       timings: timings,
