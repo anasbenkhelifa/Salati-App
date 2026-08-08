@@ -29,7 +29,7 @@ class MainActivity : FlutterActivity() {
                     startForegroundService(title, body)
                     setEnabled(true)
                     // Also schedule alarms when service starts
-                    AdhanAlarmScheduler.scheduleAllTodayAlarms(this)
+                    AdhanAlarmScheduler.syncAlarms(this)
                     result.success(true)
                 }
                 "stopService" -> {
@@ -156,7 +156,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ALARM_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "scheduleAllAlarms" -> {
-                    AdhanAlarmScheduler.scheduleAllTodayAlarms(this)
+                    AdhanAlarmScheduler.syncAlarms(this)
                     result.success(true)
                 }
                 "cancelAllAlarms" -> {

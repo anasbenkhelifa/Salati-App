@@ -26,19 +26,21 @@ class BootReceiver : BroadcastReceiver() {
         when (action) {
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_TIMEZONE_CHANGED,
-            "android.intent.action.TIME_SET" -> {
+            "android.intent.action.TIME_SET",
+            // Every pending alarm is dropped when the package is replaced, so
+            // an update has to rebuild the whole set immediately rather than
+            // waiting for the user to open the app.
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 Log.d(TAG, "Rescheduling alarms after $action")
-                
+
                 // Reschedule Adhan alarms from cached prayer times
                 try {
+                    // Arms every remaining prayer today plus tomorrow's Fajr.
                     AdhanAlarmScheduler.rescheduleFromCache(context)
-                    
+
                     // Schedule midnight refresh alarm for daily rescheduling
                     MidnightRefreshReceiver.scheduleMidnightAlarm(context)
-                    
-                    // Schedule tomorrow's Fajr as backup
-                    AdhanAlarmScheduler.scheduleTomorrowFajr(context)
-                    
+
                     Log.d(TAG, "Alarms rescheduled successfully")
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to reschedule alarms: ${e.message}")

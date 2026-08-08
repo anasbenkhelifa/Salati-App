@@ -413,7 +413,8 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
           date: date,
           isoCountryCode: _isoCountryCode,
         );
-        byDate[dateFormat.format(date)] = {
+        final key = dateFormat.format(date);
+        byDate[key] = {
           'Fajr': response.timings.fajr,
           'Sunrise': response.timings.sunrise,
           'Dhuhr': response.timings.dhuhr,
@@ -421,6 +422,16 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
           'Maghrib': response.timings.maghrib,
           'Isha': response.timings.isha,
         };
+
+        // Persist today and tomorrow as soon as they exist, before spending
+        // time on the remaining four weeks. Those two are what the alarms and
+        // the live notification actually read, and the old code wrote nothing
+        // until all 30 days were done — so an interrupted rebuild left the
+        // scheduler on the previous location's times.
+        if (i == 1) {
+          await _cacheService.mergePrayerTimesByDate(byDate);
+          AdhanAlarmService.scheduleAllAlarms();
+        }
       }
 
       await _cacheService.savePrayerTimesByDate(byDate);
@@ -487,6 +498,27 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     }
 
     notifyListeners();
+  }
+
+  /// A cached GPS fix is only trusted when it is recent and reasonably
+  /// precise. 15 minutes and 5 km are generous — prayer times shift by about a
+  /// minute per 25 km of longitude, so anything inside this is indistinguishable
+  /// from a fresh fix, while a day-old fix from another city is not.
+  static const Duration _maxCachedFixAge = Duration(minutes: 15);
+  static const double _maxCachedFixAccuracyM = 5000;
+
+  static Duration _ageOf(Position p) {
+    final t = p.timestamp;
+    return DateTime.now().toUtc().difference(t.toUtc());
+  }
+
+  static bool _isFreshEnough(Position p) {
+    final age = _ageOf(p);
+    if (age.isNegative) return true; // clock skew — treat as current
+    if (age > _maxCachedFixAge) return false;
+    // accuracy 0 means "unknown" on some OEMs, so don't reject on it alone
+    if (p.accuracy > _maxCachedFixAccuracyM) return false;
+    return true;
   }
 
   /// Re-entry guard: dialogs trigger app resumes which trigger retries —
@@ -581,19 +613,29 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
 
       Position? position;
 
-      // Try last known position first for instant result
+      // Last known position is only a shortcut when it is actually recent and
+      // precise. It used to be taken unconditionally, and Android will happily
+      // hand back a fix that is days old from a city the user has since left —
+      // which silently produces prayer times for the wrong place. A fresh fix
+      // costs a few seconds; wrong times cost every prayer that day.
       try {
-        position = await Geolocator.getLastKnownPosition();
-        if (position != null) {
+        final cached = await Geolocator.getLastKnownPosition();
+        if (cached != null && _isFreshEnough(cached)) {
+          position = cached;
           debugPrint(
-            '[PrayerTimesApiProvider] Using last known position instantly',
+            '[PrayerTimesApiProvider] Using recent last-known position',
+          );
+        } else if (cached != null) {
+          debugPrint(
+            '[PrayerTimesApiProvider] Ignoring stale last-known position '
+            '(age=${_ageOf(cached)}, acc=${cached.accuracy}m)',
           );
         }
       } catch (e) {
         debugPrint('[PrayerTimesApiProvider] No last known position: $e');
       }
 
-      // If no last known, get fresh position (reduced timeout: 8s instead of 15s)
+      // If no usable cached fix, get a fresh one
       position ??= await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.medium, // Medium is faster than high

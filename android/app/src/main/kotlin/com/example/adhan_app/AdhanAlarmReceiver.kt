@@ -6,9 +6,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
 
 /**
  * BroadcastReceiver that fires from AlarmManager exact alarms.
@@ -32,12 +29,6 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         private const val KEY_FIRED_OCCURRENCES = "fired_occurrences"
     }
     
-    /** `yyyy-MM-dd` for today plus [dayOffset], matching the occurrence-key suffix. */
-    private fun dateKey(dayOffset: Int): String {
-        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, dayOffset) }
-        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
-    }
-
     override fun onReceive(context: Context, intent: Intent?) {
         val prayerId = intent?.getIntExtra(EXTRA_PRAYER_ID, -1) ?: -1
         val prayerName = intent?.getStringExtra(EXTRA_PRAYER_NAME) ?: ""
@@ -60,21 +51,42 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         val nativePrefs = context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE)
         val isTest = occurrenceKey.startsWith("TEST_")
 
-        // Deduplicate: the regular alarm and the tomorrow-Fajr fallback can both
-        // fire for the same occurrence (possibly ~1 minute apart). The occurrence
-        // key is date-scoped, so a repeat means this prayer was already handled.
+        // Order matters below. Staleness is checked BEFORE the occurrence is
+        // recorded as fired: a leftover alarm that recorded itself first would
+        // burn the key for that occurrence, and the real Adhan arriving later at
+        // the correct time would then be dropped as a duplicate — turning a
+        // cosmetic problem into a missed prayer.
+
+        // 1. Reject an alarm left over from a previous set of prayer times.
+        // Times shift under a pending alarm whenever the timezone is corrected,
+        // the method changes, or the location moves.
+        if (!isTest && !AdhanAlarmScheduler.isAlarmStillValid(
+                context, prayerId, System.currentTimeMillis())
+        ) {
+            Log.w(TAG, "Ignoring stale $prayerName alarm and re-arming from cache")
+            AdhanAlarmScheduler.cancelPreAdhanAlarm(context, prayerId)
+            AdhanAlarmScheduler.syncAlarms(context)
+            return
+        }
+
+        // 2. Deduplicate: the regular alarm and the tomorrow-Fajr fallback can
+        // both fire for the same occurrence (possibly ~1 minute apart). The key
+        // is date-scoped, so a repeat means this prayer was already handled.
         // TEST_ alarms are exempt so repeated manual tests still work.
         if (occurrenceKey.isNotEmpty() && !isTest) {
             val fired = nativePrefs.getStringSet(KEY_FIRED_OCCURRENCES, emptySet())
                 ?: emptySet()
             if (occurrenceKey in fired) {
                 Log.d(TAG, "Occurrence $occurrenceKey already fired, skipping duplicate alarm")
-                AdhanAlarmScheduler.scheduleNextAlarm(context, prayerId)
+                AdhanAlarmScheduler.syncAlarms(context)
                 return
             }
             // Keep only the current and previous day so the set can't grow
             // without bound; keys look like "Dhuhr_2026-08-08".
-            val keepDates = setOf(dateKey(0), dateKey(-1))
+            val keepDates = setOf(
+                AdhanAlarmScheduler.dateKey(context, 0),
+                AdhanAlarmScheduler.dateKey(context, -1),
+            )
             val pruned = fired.filterTo(mutableSetOf()) { key ->
                 keepDates.any { key.endsWith(it) }
             }
@@ -83,19 +95,6 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 .putStringSet(KEY_FIRED_OCCURRENCES, pruned)
                 .putString(KEY_LAST_FIRED_OCCURRENCE, occurrenceKey)
                 .apply()
-        }
-
-        // Reject an alarm left over from a previous set of prayer times. Times
-        // shift under a pending alarm whenever the timezone is corrected, the
-        // method changes, or the location moves — and the old alarm stays armed.
-        // Without this, a full Adhan plays at a time that is not a prayer time.
-        if (!isTest && !AdhanAlarmScheduler.isAlarmStillValid(
-                context, prayerId, System.currentTimeMillis())
-        ) {
-            Log.w(TAG, "Ignoring stale $prayerName alarm and re-arming from cache")
-            AdhanAlarmScheduler.cancelPreAdhanAlarm(context, prayerId)
-            AdhanAlarmScheduler.scheduleAllTodayAlarms(context)
-            return
         }
 
         // This prayer's reminder has served its purpose; drop any still-pending
@@ -111,9 +110,10 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         wakeLock.acquire(10 * 1000L) // 10 seconds max
         
         try {
-            // Keep the alarm chain alive no matter which alert mode runs below
-            // (silent/vibrate used to return early and skip rescheduling)
-            AdhanAlarmScheduler.scheduleNextAlarm(context, prayerId)
+            // Re-arm the whole day, not just the next prayer, and do it no
+            // matter which alert mode runs below (silent/vibrate used to return
+            // early and skip rescheduling entirely).
+            AdhanAlarmScheduler.syncAlarms(context)
 
             // Rebase the home-screen widget's live countdown to the next prayer
             try {

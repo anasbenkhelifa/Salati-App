@@ -86,7 +86,7 @@ class MidnightRefreshReceiver : BroadcastReceiver() {
         try {
             // 1. Reschedule all prayer alarms for today (also re-arms the
             //    tomorrow-Fajr fallback as backup)
-            AdhanAlarmScheduler.scheduleAllTodayAlarms(context)
+            AdhanAlarmScheduler.syncAlarms(context)
 
             // 2. Restart the foreground service to refresh notification
             val serviceIntent = Intent(context, AdhanForegroundService::class.java)

@@ -327,6 +327,40 @@ class PrayerTimesCacheService {
     );
   }
 
+  /// Merge a few days into the multi-day cache without dropping the rest.
+  ///
+  /// Rebuilding the whole 30-day window takes a moment, and it used to be
+  /// written only once at the very end. If the process was killed partway the
+  /// native scheduler kept reading the *previous* location's times while the UI
+  /// already showed the new ones — alarms and display silently disagreeing.
+  /// Writing today's entry first closes that window.
+  Future<void> mergePrayerTimesByDate(
+    Map<String, Map<String, String>> entries,
+  ) async {
+    if (entries.isEmpty) return;
+    final prefs = await _preferences;
+    final merged = <String, Map<String, String>>{};
+
+    final existing = prefs.getString(_keyPrayerTimesByDate);
+    if (existing != null && existing.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(existing) as Map<String, dynamic>;
+        decoded.forEach((date, value) {
+          merged[date] = Map<String, String>.from(value as Map);
+        });
+      } catch (e) {
+        debugPrint('[PrayerTimesCacheService] Corrupt multi-day cache: $e');
+      }
+    }
+
+    merged.addAll(entries);
+    await prefs.setString(_keyPrayerTimesByDate, jsonEncode(merged));
+    debugPrint(
+      '[PrayerTimesCacheService] Merged ${entries.length} day(s) '
+      'into multi-day cache (${merged.length} total)',
+    );
+  }
+
   /// Load the multi-day prayer times map (null if never cached)
   Future<Map<String, Map<String, String>>?> loadPrayerTimesByDate() async {
     final prefs = await _preferences;
