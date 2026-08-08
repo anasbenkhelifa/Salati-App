@@ -8,23 +8,36 @@ import '../services/update_service.dart';
 /// Update dialog with full in-app flow: downloads the APK with a progress
 /// bar and hands it straight to the system installer — no browser needed.
 /// Falls back to the website when no direct APK URL is configured.
+/// [autoStart] begins the download as soon as the dialog opens, for the path
+/// where the user has already opted in by tapping the update notification —
+/// making them press "Update" a second time would be pointless.
 Future<void> showUpdateDialog(
   BuildContext context, {
   bool forced = false,
   String changelog = '',
+  bool autoStart = false,
 }) async {
   await showDialog<void>(
     context: context,
     barrierDismissible: !forced,
-    builder: (_) => _UpdateDialog(forced: forced, changelog: changelog),
+    builder: (_) => _UpdateDialog(
+      forced: forced,
+      changelog: changelog,
+      autoStart: autoStart,
+    ),
   );
 }
 
 class _UpdateDialog extends StatefulWidget {
   final bool forced;
   final String changelog;
+  final bool autoStart;
 
-  const _UpdateDialog({this.forced = false, this.changelog = ''});
+  const _UpdateDialog({
+    this.forced = false,
+    this.changelog = '',
+    this.autoStart = false,
+  });
 
   @override
   State<_UpdateDialog> createState() => _UpdateDialogState();
@@ -49,6 +62,11 @@ class _UpdateDialogState extends State<_UpdateDialog>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.autoStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _startUpdate();
+      });
+    }
   }
 
   @override

@@ -124,6 +124,75 @@ class BilingualLocationService {
     return null;
   }
 
+  /// Bilingual names for a place the user picked by hand in the search sheet.
+  ///
+  /// The picked name always wins for the language it was searched in. Callers
+  /// used to reverse-geocode the picked coordinates and prefer *that* result,
+  /// so choosing a town could silently become its province or a neighbouring
+  /// locality — the OS geocoder answers with whatever it considers the
+  /// locality, not with what the user chose. Reverse geocoding is now only
+  /// consulted to supply the other language.
+  Future<BilingualLocation> resolveForPickedPlace({
+    required double latitude,
+    required double longitude,
+    required String pickedCity,
+    required String pickedCountry,
+    required String isoCountryCode,
+    required bool searchedInArabic,
+  }) async {
+    BilingualLocation? geo;
+    try {
+      geo = await getLocationNames(latitude, longitude);
+    } catch (e) {
+      debugPrint('[BilingualLocationService] picked-place lookup failed: $e');
+    }
+
+    // Only trust the geocoder for the opposite language, and only when it
+    // actually describes the same place.
+    final sameCity = geo != null &&
+        (_looseMatch(geo.cityEn, pickedCity) ||
+            _looseMatch(geo.cityAr, pickedCity));
+
+    String other(String? candidate, String fallback) =>
+        (sameCity && candidate != null && candidate.trim().isNotEmpty)
+            ? candidate
+            : fallback;
+
+    if (searchedInArabic) {
+      return BilingualLocation(
+        latitude: latitude,
+        longitude: longitude,
+        cityAr: pickedCity,
+        cityEn: other(geo?.cityEn, pickedCity),
+        countryAr: pickedCountry,
+        countryEn: other(geo?.countryEn, pickedCountry),
+        isoCountryCode:
+            isoCountryCode.isNotEmpty ? isoCountryCode : (geo?.isoCountryCode ?? ''),
+      );
+    }
+    return BilingualLocation(
+      latitude: latitude,
+      longitude: longitude,
+      cityEn: pickedCity,
+      // The local table is a better Arabic source than the OS geocoder, which
+      // frequently just echoes the Latin name back.
+      cityAr: CityTranslations.lookup(pickedCity) ??
+          other(geo?.cityAr, pickedCity),
+      countryEn: pickedCountry,
+      countryAr: CityTranslations.lookup(pickedCountry) ??
+          other(geo?.countryAr, pickedCountry),
+      isoCountryCode:
+          isoCountryCode.isNotEmpty ? isoCountryCode : (geo?.isoCountryCode ?? ''),
+    );
+  }
+
+  static bool _looseMatch(String a, String b) {
+    final x = a.trim().toLowerCase();
+    final y = b.trim().toLowerCase();
+    if (x.isEmpty || y.isEmpty) return false;
+    return x == y || x.contains(y) || y.contains(x);
+  }
+
   /// Fetch location natively via OS
   Future<Map<String, String>?> _fetchFromNativeGeocoding(
     double lat,

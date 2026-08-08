@@ -252,7 +252,9 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
             title: place.cityName.isNotEmpty
                 ? place.cityName
                 : place.displayLabel.split(',').first,
-            subtitle: place.countryName.isNotEmpty ? place.countryName : null,
+            // Region + country, with anything that just repeats the title
+            // stripped — otherwise a city-state read "Singapore / Singapore".
+            subtitle: place.subtitle.isNotEmpty ? place.subtitle : null,
             selected: isSelected,
             onTap: () => _selectPlace(place),
           ),

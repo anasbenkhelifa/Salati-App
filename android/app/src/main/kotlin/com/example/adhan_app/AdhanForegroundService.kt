@@ -62,6 +62,8 @@ class AdhanForegroundService : Service() {
         const val GRACE_WINDOW_MINUTES = 30
         // Warning: last 45 minutes before prayer — countdown turns red
         const val WARNING_MINUTES = 45
+        // ...and stays red for this long after the prayer time passes
+        const val POST_PRAYER_WARNING_MINUTES = 15
         // Countdown colour while inside the warning window
         const val WARNING_COLOR = 0xFFE53935.toInt()
         
@@ -1029,7 +1031,11 @@ class AdhanForegroundService : Service() {
                     prayerTime = prayerTimeStr,
                     countdown = countdownStr,
                     isGrace = true,
-                    isWarning = false
+                    // Stay red across the prayer itself: the counter turns red
+                    // 45 min before and holds for the first 15 min after, so
+                    // the urgent window reads as one continuous stretch rather
+                    // than resetting the moment the Adhan plays.
+                    isWarning = elapsedMinutes < POST_PRAYER_WARNING_MINUTES
                 )
             }
         }

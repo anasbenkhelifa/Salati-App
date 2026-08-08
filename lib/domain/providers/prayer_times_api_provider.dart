@@ -138,17 +138,19 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
 
   /// Get location name for Prayer Times screen (full: Country • City)
   String getLocationName(bool isArabic) {
-    if (isArabic) {
-      if (_countryAr.isNotEmpty && _cityAr.isNotEmpty) {
-        return '$_countryAr • $_cityAr';
-      }
-      return _cityAr.isNotEmpty ? _cityAr : 'الموقع الحالي';
-    } else {
-      if (_countryEn.isNotEmpty && _cityEn.isNotEmpty) {
-        return '$_countryEn • $_cityEn';
-      }
-      return _cityEn.isNotEmpty ? _cityEn : 'Current Location';
+    final city = isArabic ? _cityAr : _cityEn;
+    final country = isArabic ? _countryAr : _countryEn;
+    final fallback = isArabic ? 'الموقع الحالي' : 'Current Location';
+
+    // A city-state, or a geocoder that answered with the country as the
+    // locality, otherwise renders as "Singapore • Singapore".
+    if (country.isNotEmpty &&
+        city.isNotEmpty &&
+        country.trim().toLowerCase() != city.trim().toLowerCase()) {
+      return '$country • $city';
     }
+    if (city.isNotEmpty) return city;
+    return country.isNotEmpty ? country : fallback;
   }
 
   /// Get city-only name for notification

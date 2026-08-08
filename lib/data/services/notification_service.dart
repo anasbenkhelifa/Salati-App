@@ -6,6 +6,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:lat_lng_to_timezone/lat_lng_to_timezone.dart' as tzmap;
+import '../../services/update_notifier.dart';
 
 /// Service to manage the persistent live prayer notification
 class NotificationService {
@@ -49,7 +50,10 @@ class NotificationService {
       iOS: iosSettings,
     );
 
-    await _notifications.initialize(initSettings);
+    await _notifications.initialize(
+      initSettings,
+      onDidReceiveNotificationResponse: _onNotificationTapped,
+    );
     debugPrint('[NotificationService] Plugin initialized');
 
     // Create the notification channel (Android 8+)
@@ -63,6 +67,31 @@ class NotificationService {
 
     return _hasPermission;
   }
+
+  /// Plugin-wide tap handler. Runs on the UI isolate when the app is opened
+  /// from a notification, including a cold start.
+  static void _onNotificationTapped(NotificationResponse response) {
+    debugPrint('[NotificationService] tapped payload=${response.payload}');
+    UpdateNotifier.handleNotificationResponse(response);
+  }
+
+  /// Whether this launch came from tapping a notification we act on, and if
+  /// so which one. Also covers a cold start, where the tap arrives as the
+  /// launch intent rather than through the callback above.
+  Future<void> captureLaunchNotification() async {
+    try {
+      final details = await _notifications.getNotificationAppLaunchDetails();
+      final response = details?.notificationResponse;
+      if (details?.didNotificationLaunchApp == true && response != null) {
+        UpdateNotifier.handleNotificationResponse(response);
+      }
+    } catch (e) {
+      debugPrint('[NotificationService] launch details unavailable: $e');
+    }
+  }
+
+  /// The plugin instance, for services that post their own notifications.
+  FlutterLocalNotificationsPlugin get plugin => _notifications;
 
   /// Initialize WITHOUT requesting permission (just setup plugin and channel)
   Future<void> initializePluginOnly() async {
@@ -83,7 +112,10 @@ class NotificationService {
       iOS: iosSettings,
     );
 
-    await _notifications.initialize(initSettings);
+    await _notifications.initialize(
+      initSettings,
+      onDidReceiveNotificationResponse: _onNotificationTapped,
+    );
     await _createChannel();
     _isInitialized = true;
     debugPrint(

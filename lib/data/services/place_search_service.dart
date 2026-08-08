@@ -60,26 +60,32 @@ class PlaceSearchService {
 
       final List<dynamic> data = json.decode(response.body);
 
-      final results =
-          data
-              .map(
-                (json) =>
-                    PlaceResult.fromNominatim(json as Map<String, dynamic>),
-              )
-              .where((place) => place.lat != 0 && place.lng != 0)
-              .map(
-                (place) => PlaceResult(
-                  lat: place.lat,
-                  lng: place.lng,
-                  cityName: westernDigits(place.cityName),
-                  countryName: westernDigits(place.countryName),
-                  isoCountryCode: place.isoCountryCode,
-                  displayLabel: westernDigits(place.displayLabel),
-                ),
-              )
-              .toList();
+      final seen = <String>{};
+      final results = <PlaceResult>[];
+      for (final raw in data) {
+        final parsed = PlaceResult.fromNominatim(raw as Map<String, dynamic>);
+        if (parsed.lat == 0 && parsed.lng == 0) continue;
+        if (parsed.cityName.trim().isEmpty) continue;
 
-      debugPrint('[PlaceSearchService] Found ${results.length} results');
+        final place = PlaceResult(
+          lat: parsed.lat,
+          lng: parsed.lng,
+          cityName: westernDigits(parsed.cityName),
+          countryName: westernDigits(parsed.countryName),
+          region: westernDigits(parsed.region),
+          isoCountryCode: parsed.isoCountryCode,
+          displayLabel: westernDigits(parsed.displayLabel),
+        );
+
+        // Nominatim often returns one place several times (node, way and
+        // boundary relation all match), which the picker listed as duplicate
+        // rows. Keep the first — results arrive ordered by importance.
+        if (!seen.add(place.dedupeKey)) continue;
+        results.add(place);
+      }
+
+      debugPrint('[PlaceSearchService] Found ${results.length} results '
+          '(${data.length} raw)');
       return results;
     } catch (e) {
       debugPrint('[PlaceSearchService] Error: $e');
