@@ -393,6 +393,7 @@ object AdhanAlarmScheduler {
     private const val STALE_ALARM_LATE_TOLERANCE_MS = 30 * 60 * 1000L
     private const val STALE_ALARM_EARLY_TOLERANCE_MS = 2 * 60 * 1000L
 
+
     /**
      * Whether a firing alarm still agrees with the cached prayer times.
      *
@@ -403,11 +404,16 @@ object AdhanAlarmScheduler {
      * today and tomorrow because the tomorrow-Fajr fallback deliberately targets
      * the next day.
      */
-    fun isAlarmStillValid(context: Context, prayerId: Int, firedAt: Long): Boolean {
-        if (prayerId !in 0..4) return true
+    /**
+     * The cached epoch for [prayerId] closest to [nearInstant], or null when no
+     * cached time exists. Checks yesterday, today and tomorrow because the
+     * tomorrow-Fajr fallback deliberately targets the next day.
+     */
+    fun resolvePrayerEpoch(context: Context, prayerId: Int, nearInstant: Long): Long? {
+        if (prayerId !in 0..4) return null
         val prayerName = prayerNames[prayerId]
 
-        var closestDelta = Long.MAX_VALUE
+        var closest: Long? = null
         for (dayOffset in -1..1) {
             val cal = nowInPrayerZone(context).apply {
                 add(Calendar.DAY_OF_MONTH, dayOffset)
@@ -429,24 +435,32 @@ object AdhanAlarmScheduler {
                 set(Calendar.MILLISECOND, 0)
             }.timeInMillis
 
-            val delta = firedAt - target
-            if (kotlin.math.abs(delta) < kotlin.math.abs(closestDelta)) {
-                closestDelta = delta
+            if (closest == null ||
+                kotlin.math.abs(nearInstant - target) < kotlin.math.abs(nearInstant - closest!!)
+            ) {
+                closest = target
             }
         }
+        return closest
+    }
 
-        if (closestDelta == Long.MAX_VALUE) {
+    fun isAlarmStillValid(context: Context, prayerId: Int, firedAt: Long): Boolean {
+        if (prayerId !in 0..4) return true
+
+        val target = resolvePrayerEpoch(context, prayerId, firedAt)
+        if (target == null) {
             // No cached time to check against — don't suppress a real Adhan.
-            Log.d(TAG, "No cached time for $prayerName, allowing alarm")
+            Log.d(TAG, "No cached time for ${prayerNames[prayerId]}, allowing alarm")
             return true
         }
 
-        val valid = closestDelta <= STALE_ALARM_LATE_TOLERANCE_MS &&
-            closestDelta >= -STALE_ALARM_EARLY_TOLERANCE_MS
+        val delta = firedAt - target
+        val valid = delta <= STALE_ALARM_LATE_TOLERANCE_MS &&
+            delta >= -STALE_ALARM_EARLY_TOLERANCE_MS
         if (!valid) {
             Log.w(
                 TAG,
-                "Stale alarm for $prayerName: fired ${closestDelta / 60000} min " +
+                "Stale alarm for ${prayerNames[prayerId]}: ${delta / 60000} min " +
                     "from the cached time, suppressing"
             )
         }
@@ -496,8 +510,15 @@ object AdhanAlarmScheduler {
         if (nextPrayerId >= 0) {
             scheduleAlarm(context, nextPrayerId, nextPrayerName, nextPrayerTimeStr, nextPrayerTime)
         } else {
-            Log.d(TAG, "No more prayers today, will reschedule tomorrow")
-            // Tomorrow's Fajr will be scheduled when prayer times are refreshed
+            // Nothing left today, so arm tomorrow's Fajr right here. Every
+            // prayer is chained off the previous one firing, and this branch
+            // used to just log and stop — leaving the chain dead until either
+            // MidnightRefreshReceiver ran or the user opened the app. With the
+            // live notification off the foreground service isn't running to
+            // arm that midnight alarm, so a phone left alone after Isha got no
+            // Fajr, and with no Fajr nothing chained: the whole next day silent.
+            Log.d(TAG, "No more prayers today, arming tomorrow's Fajr")
+            scheduleTomorrowFajr(context)
         }
     }
     

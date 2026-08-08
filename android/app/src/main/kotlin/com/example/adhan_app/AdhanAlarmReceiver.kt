@@ -155,17 +155,41 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                         selectedAdhanId != "default" && selectedAdhanId.startsWith("custom_") -> {
                             // Custom adhan - read from custom adhans list
                             val customAdhansJson = prefs.getString("flutter.custom_adhans", null)
+                            var resolved = false
                             if (customAdhansJson != null) {
                                 val customAdhans = org.json.JSONArray(customAdhansJson)
                                 for (i in 0 until customAdhans.length()) {
                                     val adhan = customAdhans.getJSONObject(i)
                                     if (adhan.getString("id") == selectedAdhanId) {
-                                        adhanPath = adhan.getString("filePath")
-                                        isAsset = adhan.optBoolean("isAsset", false)
-                                        Log.d(TAG, "Found custom adhan: $adhanPath")
+                                        val path = adhan.getString("filePath")
+                                        val asset = adhan.optBoolean("isAsset", false)
+                                        // A custom adhan lives in app storage and
+                                        // can be deleted or moved out from under
+                                        // the selection. Playback would then fail
+                                        // or silently sound like the default, with
+                                        // nothing explaining why.
+                                        if (asset || java.io.File(path).exists()) {
+                                            adhanPath = path
+                                            isAsset = asset
+                                            resolved = true
+                                            Log.d(TAG, "Found custom adhan: $path")
+                                        } else {
+                                            Log.e(
+                                                TAG,
+                                                "Custom adhan '$selectedAdhanId' file is " +
+                                                    "missing at $path — using the default"
+                                            )
+                                        }
                                         break
                                     }
                                 }
+                            }
+                            if (!resolved && adhanPath == "assets/audio/adhan.mp3") {
+                                Log.e(
+                                    TAG,
+                                    "Custom adhan '$selectedAdhanId' selected for " +
+                                        "$prayerKey could not be resolved — using the default"
+                                )
                             }
                         }
                         selectedAdhanId != "default" -> {

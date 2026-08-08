@@ -44,15 +44,33 @@ class PreAdhanReceiver : BroadcastReceiver() {
             return
         }
 
-        // Only show the reminder if the prayer really is ~minutesUntil away in
-        // the current cache. A reminder armed against an older set of times
-        // otherwise announces "15 minutes to Dhuhr" long after Dhuhr has passed.
-        // The alarm is meant to land minutesUntil early, so shift the reference
-        // point forward by that much before checking.
-        val prayerInstant = System.currentTimeMillis() + minutesUntil * 60 * 1000L
-        if (!AdhanAlarmScheduler.isAlarmStillValid(context, prayerId, prayerInstant)) {
-            Log.w(TAG, "Stale pre-adhan for $prayerName, suppressing notification")
-            return
+        // Re-derive the countdown from the cache rather than trusting the number
+        // the alarm was armed with. Times can move underneath a pending
+        // reminder, which is how "15 minutes to Dhuhr" ended up firing long
+        // after Dhuhr. Correcting the figure keeps a merely Doze-delayed
+        // reminder useful instead of throwing it away.
+        val now = System.currentTimeMillis()
+        val target = AdhanAlarmScheduler.resolvePrayerEpoch(
+            context, prayerId, now + minutesUntil * 60 * 1000L
+        )
+        var displayMinutes = minutesUntil
+        if (target != null) {
+            val remainingMs = target - now
+            if (remainingMs <= 0) {
+                Log.w(TAG, "$prayerName already passed, suppressing stale reminder")
+                return
+            }
+            // Well beyond the configured window means this reminder belongs to
+            // a set of times that no longer applies.
+            if (remainingMs > (minutesUntil + 10) * 60 * 1000L) {
+                Log.w(
+                    TAG,
+                    "$prayerName is ${remainingMs / 60000} min away but the reminder " +
+                        "is for $minutesUntil min — suppressing stale reminder"
+                )
+                return
+            }
+            displayMinutes = Math.round(remainingMs / 60000.0).toInt().coerceAtLeast(1)
         }
         
         // Get language preference
@@ -62,7 +80,7 @@ class PreAdhanReceiver : BroadcastReceiver() {
         createNotificationChannel(context, isArabic)
         
         // Show reminder notification
-        showReminderNotification(context, prayerName, minutesUntil, isArabic, prayerId)
+        showReminderNotification(context, prayerName, displayMinutes, isArabic, prayerId)
     }
     
     private fun createNotificationChannel(context: Context, isArabic: Boolean) {
