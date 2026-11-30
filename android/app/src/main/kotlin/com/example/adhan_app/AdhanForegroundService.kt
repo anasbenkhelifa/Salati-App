@@ -121,6 +121,9 @@ class AdhanForegroundService : Service() {
     private var playbackWakeLock: android.os.PowerManager.WakeLock? = null
     // Fallback to the bundled adhan was already attempted for this playback
     private var triedBundledFallback = false
+    // start() was called on the current player (isPlaying is illegal to
+    // query once MediaPlayer is in its Error state)
+    private var playerStarted = false
     // Power-button heuristic state
     private var playbackStartedAt = 0L
     private var screenOnAt = 0L
@@ -452,6 +455,7 @@ class AdhanForegroundService : Service() {
         mediaPlayer?.release()
         mediaPlayer = null
         val player = MediaPlayer()
+        playerStarted = false
         try {
             if (isAsset) {
                 val assetPath = if (path.startsWith("assets/")) "flutter_assets/$path"
@@ -475,7 +479,10 @@ class AdhanForegroundService : Service() {
                 // stutter on the first syllable); the wake lock covers it.
                 handler.postDelayed({
                     try {
-                        if (isAdhanPlaying && mediaPlayer === player) player.start()
+                        if (isAdhanPlaying && mediaPlayer === player) {
+                            player.start()
+                            playerStarted = true
+                        }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error starting playback after delay: ${e.message}")
                         stopAdhanPlayback()
@@ -488,7 +495,7 @@ class AdhanForegroundService : Service() {
             }
             player.setOnErrorListener { _, what, extra ->
                 Log.e(TAG, "MediaPlayer error: what=$what, extra=$extra")
-                if (isAdhanPlaying && !triedBundledFallback && !player.isPlaying) {
+                if (isAdhanPlaying && !triedBundledFallback && !playerStarted) {
                     triedBundledFallback = true
                     handler.post {
                         if (!preparePlayer(AdhanAlarmReceiver.MEDINA_ADHAN, true)) stopAdhanPlayback()
@@ -971,6 +978,12 @@ class AdhanForegroundService : Service() {
         // Use startForeground to make this an ongoing foreground notification
         if (startForegroundTyped(NOTIFICATION_ID_PLAYING, notification, mediaPlayback = true)) {
             Log.d(TAG, "Enhanced playing notification started: $title | $body")
+            // The countdown used to enter the foreground (required before the
+            // adhan starts) stays posted when the foreground id changes —
+            // remove it if the user doesn't want the live countdown.
+            if (!isLiveNotificationEnabled()) {
+                getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+            }
         } else {
             // Not allowed to hold a mediaPlayback foreground service here;
             // still show the notification so the user can stop the adhan.

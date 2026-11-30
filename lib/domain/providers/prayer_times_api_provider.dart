@@ -377,7 +377,9 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     final madhab = _madhab;
     final elevation = _effectiveElevation;
     final now = DateTime.now();
-    final startDay = DateTime(now.year, now.month, now.day);
+    // Start at YESTERDAY: after midnight, yesterday's Isha (which can fall
+    // after midnight at high latitudes) and the grace window still need it.
+    final startDay = DateTime(now.year, now.month, now.day - 1);
     try {
       final byDate = await computePrayerTimesByDateInBackground(
         lat: lat,
@@ -386,7 +388,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
         madhab: madhab,
         elevation: elevation,
         startDay: startDay,
-        days: _daysToCacheAhead,
+        days: _daysToCacheAhead + 1,
       );
       if (generation != _cacheGeneration) {
         debugPrint('[PrayerTimesApiProvider] Discarding stale multi-day cache');
