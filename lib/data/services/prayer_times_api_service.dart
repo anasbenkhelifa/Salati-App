@@ -205,8 +205,14 @@ enum CalculationMethodId {
   tehran(7, 'Tehran', 'طهران'),
   turkey(13, 'Turkey (Diyanet)', 'تركيا (ديانت)'),
   algeria(19, 'Algeria (Ministry of Religious Affairs)', 'الجزائر (وزارة الشؤون الدينية)'),
-  france(20, 'Grande Mosquée de Paris', 'مسجد باريس الكبير'),
-  jakim(21, 'JAKIM (Malaysia)', 'جاكيم (ماليزيا)');
+  // 12°/12° are the UOIF / Musulmans de France angles (not the Grande
+  // Mosquée de Paris table, which the old label wrongly claimed).
+  france(20, 'France (UOIF, 12°)', 'فرنسا (اتحاد مسلمي فرنسا، 12°)'),
+  jakim(21, 'JAKIM (Malaysia)', 'جاكيم (ماليزيا)'),
+  tunisia(18, 'Tunisia (Ministry of Religious Affairs)', 'تونس (وزارة الشؤون الدينية)'),
+  jordan(23, 'Jordan (Ministry of Awqaf)', 'الأردن (وزارة الأوقاف)'),
+  // Ids are persisted in prefs; 30+ avoids clashing with existing ones.
+  morocco(30, 'Morocco (Ministry of Habous)', 'المغرب (وزارة الأوقاف)');
 
   final int id;
   final String nameEn;
@@ -227,6 +233,9 @@ enum CalculationMethodId {
       case CalculationMethodId.egypt:
         return CalculationMethod.egyptian.getParameters();
       case CalculationMethodId.ummAlQura:
+        // Umm al-Qura (Saudi Arabia): Isha 90 min after Maghrib, 120 min in
+        // Ramadan. Gulf states with their own method (UAE, Kuwait, Qatar)
+        // are mapped to those methods, so the Ramadan rule stays Saudi-only.
         final params = CalculationMethod.umm_al_qura.getParameters();
         params.ishaAngle = 0;
 
@@ -271,6 +280,28 @@ enum CalculationMethodId {
         return CalculationParameters(fajrAngle: 12, ishaAngle: 12);
       case CalculationMethodId.jakim:
         return CalculationParameters(fajrAngle: 20, ishaAngle: 18);
+      case CalculationMethodId.tunisia:
+        // Tunisian Ministry of Religious Affairs (AlAdhan method 18)
+        return CalculationParameters(fajrAngle: 18, ishaAngle: 18);
+      case CalculationMethodId.jordan:
+        // Jordanian Ministry of Awqaf (AlAdhan method 23): Maghrib +5 min
+        return CalculationParameters(
+          fajrAngle: 18,
+          ishaAngle: 18,
+          methodAdjustments: PrayerAdjustments(maghrib: 5),
+        );
+      case CalculationMethodId.morocco:
+        // Moroccan Ministry of Habous & Islamic Affairs (AlAdhan method 21):
+        // Fajr 19°, Isha 17°, precautionary offsets on sunrise/Dhuhr/Maghrib.
+        return CalculationParameters(
+          fajrAngle: 19,
+          ishaAngle: 17,
+          methodAdjustments: PrayerAdjustments(
+            sunrise: -3,
+            dhuhr: 5,
+            maghrib: 5,
+          ),
+        );
     }
   }
 }
@@ -393,6 +424,7 @@ class PrayerTimesApiService {
     required MadhabId madhab,
     DateTime? date,
     double elevation = 0,
+    bool verbose = true,
   }) async {
     date ??= DateTime.now();
     // The calendar day being calculated. Everything is computed as absolute
@@ -411,12 +443,12 @@ class PrayerTimesApiService {
         ? tz.TZDateTime.from(utc, location)
         : utc.toUtc().add(fallbackOffset);
 
-    debugPrint('[PrayerTimesApiService] ========== OFFLINE CALCULATION ==========');
-    debugPrint('[PrayerTimesApiService] Lat: $latitude, Lng: $longitude, '
-        'date: ${day.year}-${day.month}-${day.day}');
-    debugPrint('[PrayerTimesApiService] Timezone: $tzName'
-        '${location == null ? ' (unresolved, using ${fallbackOffset.inHours}h)' : ''}');
-    debugPrint('[PrayerTimesApiService] Method: ${method.nameEn}, School: ${madhab.nameEn}');
+    if (verbose && kDebugMode) {
+      debugPrint('[PrayerTimesApiService] Calculating ${day.year}-${day.month}-${day.day} '
+          'at $latitude,$longitude tz=$tzName'
+          '${location == null ? ' (unresolved, using ${fallbackOffset.inHours}h)' : ''} '
+          'method=${method.nameEn} school=${madhab.nameEn}');
+    }
 
     CalculationParameters paramsFor(DateTime d) {
       final p = method.getParametersForDate(d);

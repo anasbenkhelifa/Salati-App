@@ -113,7 +113,7 @@ class PrayerWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetId: Int
     ) {
-        val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val prefs = NativePrefs.flutter(context)
         val isArabic = prefs.getString("flutter.app_language", "ar") == "ar"
 
         val lang = prefs.getString("flutter.app_language", "ar") ?: "ar"
@@ -138,6 +138,17 @@ class PrayerWidgetProvider : AppWidgetProvider() {
                 setNoDataView(views, lang, hasCache = AdhanAlarmScheduler.getPrayerDay(context, Calendar.getInstance()) != null)
             } else {
                 val (rowDay, nextEpoch) = occurrences[nextIndex]!!
+                if (rowDay.isProjected) {
+                    // Cached horizon exhausted: times are approximate
+                    views.setTextViewText(
+                        R.id.next_prayer_label,
+                        when (lang) {
+                            "ar" -> "افتح التطبيق للتحديث"
+                            "fr" -> "Ouvrez l'app (à actualiser)"
+                            else -> "Open app to update"
+                        }
+                    )
+                }
                 val prayerOrder = arrayOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
 
                 // Bottom row: the day that contains the next prayer (after

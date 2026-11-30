@@ -62,12 +62,12 @@ class BilingualLocation {
       cityAr: json['cityAr'] ?? '',
       countryEn: json['countryEn'] ?? '',
       countryAr: json['countryAr'] ?? '',
-      isoCountryCode: json['isoCountryCode'] ?? 'DZ',
+      isoCountryCode: json['isoCountryCode'] ?? '',
     );
   }
 }
 
-/// Service to get bilingual location names using offline `geocoding` package
+/// Bilingual (EN/AR) place names via the OS reverse geocoder (`geocoding`).
 class BilingualLocationService {
   static const String _cacheKey = 'bilingual_location_cache';
 
@@ -80,32 +80,40 @@ class BilingualLocationService {
     // Try cache first (with proximity check)
     final cached = await _loadFromCache();
     if (cached != null &&
+        cached.isoCountryCode.isNotEmpty &&
         _isNearby(cached.latitude, cached.longitude, latitude, longitude)) {
       debugPrint('[BilingualLocationService] Using cached location');
       return cached;
     }
 
     try {
-      // Fetch English version natively (no explicit locale identifier forced)
-      final enResult = await _fetchFromNativeGeocoding(latitude, longitude);
+      // English names (explicit locale: the default is the DEVICE language,
+      // which returned Arabic "English" names on Arabic phones and broke the
+      // curated translation lookup below)
+      final enResult = await _fetchFromNativeGeocoding(latitude, longitude, 'en_US');
 
       if (enResult != null) {
         final cityEn = enResult['city'] ?? '';
         final countryEn = enResult['country'] ?? '';
+        final isoCountryCode = (enResult['isoCountryCode'] ?? '').toUpperCase();
 
-        final isoCountryCode = enResult['isoCountryCode'] ?? 'DZ';
-
-        // Attempt to translate via local mapping, otherwise fallback to English
-        final cityAr = CityTranslations.lookup(cityEn) ?? cityEn;
-        final countryAr = CityTranslations.lookup(countryEn) ?? countryEn;
+        // Arabic: curated offline dictionary first, then the OS geocoder's
+        // own Arabic names, then English.
+        var cityAr = CityTranslations.lookup(cityEn);
+        var countryAr = CityTranslations.lookup(countryEn);
+        if (cityAr == null || countryAr == null) {
+          final arResult = await _fetchFromNativeGeocoding(latitude, longitude, 'ar');
+          cityAr ??= _nonEmpty(arResult?['city']);
+          countryAr ??= _nonEmpty(arResult?['country']);
+        }
 
         final location = BilingualLocation(
           latitude: latitude,
           longitude: longitude,
           cityEn: cityEn,
-          cityAr: cityAr,
+          cityAr: cityAr ?? cityEn,
           countryEn: countryEn,
-          countryAr: countryAr,
+          countryAr: countryAr ?? countryEn,
           isoCountryCode: isoCountryCode,
         );
 
@@ -124,20 +132,27 @@ class BilingualLocationService {
     return null;
   }
 
-  /// Fetch location natively via OS
+  static String? _nonEmpty(String? s) => (s == null || s.isEmpty) ? null : s;
+
+  /// Reverse-geocode via the OS geocoder in [localeIdentifier]. Needs network
+  /// and (on Android) Google services; returns null when unavailable.
   Future<Map<String, String>?> _fetchFromNativeGeocoding(
     double lat,
     double lon,
+    String localeIdentifier,
   ) async {
     try {
+      await setLocaleIdentifier(localeIdentifier);
       final placemarks = await placemarkFromCoordinates(lat, lon);
-      
+
       if (placemarks.isNotEmpty) {
         final place = placemarks.first;
+        String pick(List<String?> xs) =>
+            xs.firstWhere((x) => x != null && x.isNotEmpty, orElse: () => '') ?? '';
         return {
-          'city': place.locality ?? place.subLocality ?? place.administrativeArea ?? '',
+          'city': pick([place.locality, place.subLocality, place.subAdministrativeArea, place.administrativeArea]),
           'country': place.country ?? '',
-          'isoCountryCode': place.isoCountryCode ?? 'DZ',
+          'isoCountryCode': place.isoCountryCode ?? '',
         };
       }
     } catch (e) {

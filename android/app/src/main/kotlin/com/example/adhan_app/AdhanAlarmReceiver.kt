@@ -21,7 +21,10 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_SCHEDULED_TIME = "scheduled_time"
         const val EXTRA_OCCURRENCE_KEY = "occurrence_key"
 
-        private const val NATIVE_PREFS_NAME = "adhan_live_prefs"
+        const val MECCA_ADHAN = "assets/audio/adhan.mp3"
+        // Alarms delivered later than this are treated as missed (no audio)
+        private const val LATE_THRESHOLD_MS = 10 * 60 * 1000L
+        const val MEDINA_ADHAN = "assets/audio/medina_adhan.mp3"
         private const val KEY_LAST_FIRED_OCCURRENCE = AdhanAlarmScheduler.KEY_LAST_FIRED_OCCURRENCE
     }
     
@@ -48,7 +51,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         // alarm re-armed for the same occurrence, or a legacy fallback alarm).
         // The occurrence key is date-scoped, so a repeat means it was handled.
         // TEST_ alarms are exempt so repeated manual tests still work.
-        val nativePrefs = context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE)
+        val nativePrefs = NativePrefs.native(context)
         if (occurrenceKey.isNotEmpty() && !occurrenceKey.startsWith("TEST_")) {
             val lastFired = nativePrefs.getString(KEY_LAST_FIRED_OCCURRENCE, null)
             if (lastFired == occurrenceKey) {
@@ -77,7 +80,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
             PrayerWidgetProvider.updateAll(context)
 
             // Get language preference from SharedPreferences
-            val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val prefs = NativePrefs.flutter(context)
             val isArabic = prefs.getString("flutter.app_language", "ar") == "ar"
             
             // Get the prayer key from prayer ID (0=fajr, 1=dhuhr, etc.)
@@ -86,19 +89,25 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
             
             // Read adhan selection from SharedPreferences
             // The selection is stored as JSON: {"fajr":"default","dhuhr":"custom_123",...}
+            // Default (nothing chosen yet) is the Medina adhan — the same
+            // default the Flutter UI shows as selected.
             val selectionsJson = prefs.getString("flutter.adhan_selections", null)
-            var adhanPath = "assets/audio/adhan.mp3"
+            var adhanPath = MEDINA_ADHAN
             var isAsset = true
-            
+
             if (selectionsJson != null) {
                 try {
                     val selections = org.json.JSONObject(selectionsJson)
-                    val selectedAdhanId = selections.optString(prayerKey, "default")
+                    val selectedAdhanId = selections.optString(prayerKey, "medina")
                     Log.d(TAG, "Selected adhan for $prayerKey: $selectedAdhanId")
                     
                     when {
+                        selectedAdhanId == "default" -> {
+                            adhanPath = MECCA_ADHAN
+                            isAsset = true
+                        }
                         selectedAdhanId == "medina" -> {
-                            adhanPath = "assets/audio/medina_adhan.mp3"
+                            adhanPath = MEDINA_ADHAN
                             isAsset = true
                             Log.d(TAG, "Using bundled medina adhan")
                         }
@@ -110,9 +119,17 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                                 for (i in 0 until customAdhans.length()) {
                                     val adhan = customAdhans.getJSONObject(i)
                                     if (adhan.getString("id") == selectedAdhanId) {
-                                        adhanPath = adhan.getString("filePath")
-                                        isAsset = adhan.optBoolean("isAsset", false)
-                                        Log.d(TAG, "Found custom adhan: $adhanPath")
+                                        val path = adhan.getString("filePath")
+                                        val asset = adhan.optBoolean("isAsset", false)
+                                        // A deleted/unreadable custom file must not
+                                        // mean silence: keep the bundled default.
+                                        if (asset || java.io.File(path).canRead()) {
+                                            adhanPath = path
+                                            isAsset = asset
+                                            Log.d(TAG, "Found custom adhan: $adhanPath")
+                                        } else {
+                                            Log.w(TAG, "Custom adhan missing ($path), using default")
+                                        }
                                         break
                                     }
                                 }
@@ -140,37 +157,39 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
             }
             Log.d(TAG, "Alert mode for $prayerKey: $alertMode (raw: $alertModeInt from key: $alertModeKey)")
             
+            // An alarm delivered long after its time (device asleep under an
+            // aggressive OEM battery saver, or the clock jumped forward) must
+            // not blast a full adhan at the wrong time: notify quietly instead.
+            val lateness = if (scheduledTime > 0) System.currentTimeMillis() - scheduledTime else 0L
+            if (lateness > LATE_THRESHOLD_MS) {
+                Log.w(TAG, "Alarm for $prayerName is ${lateness / 60000} min late - notifying only")
+                if (alertMode != "silent") {
+                    PrayerTimeNotifier.post(context, prayerId, prayerTime, headsUp = true, late = true)
+                }
+                return
+            }
+
             // Handle based on alert mode
             when (alertMode) {
                 "silent" -> {
-                    // Silent mode - do nothing, don't play adhan or vibrate
+                    // Silent mode - no adhan, no vibration
                     Log.d(TAG, "Prayer $prayerName is set to silent, skipping adhan")
                     return
                 }
                 "vibrate" -> {
-                    // Vibrate mode - vibrate only, no audio
+                    // Vibrate only (with ALARM usage so Android 12+ doesn't
+                    // drop it in the background) + a visible notification
                     Log.d(TAG, "Prayer $prayerName is set to vibrate only")
-                    val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager
-                        vibratorManager.defaultVibrator
-                    } else {
-                        @Suppress("DEPRECATION")
-                        context.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
-                    }
-                    
-                    // Vibrate pattern for prayer time
-                    val pattern = longArrayOf(0, 500, 200, 500, 200, 500)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        vibrator.vibrate(android.os.VibrationEffect.createWaveform(pattern, -1))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        vibrator.vibrate(pattern, -1)
-                    }
+                    PrayerTimeNotifier.vibrateAlarm(context)
+                    PrayerTimeNotifier.post(context, prayerId, prayerTime, headsUp = true)
                     return
                 }
                 // "sound" - continue to full adhan playback
             }
-            
+
+            // Quiet one-shot companion (mirrors to smartwatches)
+            PrayerTimeNotifier.post(context, prayerId, prayerTime, headsUp = false)
+
             // Start the foreground service for Adhan playback (sound mode only)
             val serviceIntent = Intent(context, AdhanForegroundService::class.java).apply {
                 action = AdhanForegroundService.ACTION_START_ADHAN

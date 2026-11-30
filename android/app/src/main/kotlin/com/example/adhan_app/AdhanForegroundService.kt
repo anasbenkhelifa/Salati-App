@@ -63,6 +63,7 @@ class AdhanForegroundService : Service() {
         const val WARNING_MINUTES = 20
         // State-change check interval for the live notification
         const val TICK_MS = 15_000L
+        private const val KEY_SAVED_ALARM_VOLUME = "saved_alarm_volume"
         
         @Volatile
         private var instance: AdhanForegroundService? = null
@@ -73,7 +74,9 @@ class AdhanForegroundService : Service() {
     
     private val handler = Handler(Looper.getMainLooper())
     private var tickerRunning = false
-    private lateinit var prefs: SharedPreferences
+    // Resolved on each use: before the first unlock after a reboot this is
+    // the Direct Boot mirror, afterwards Flutter's real prefs.
+    private val prefs: SharedPreferences get() = NativePrefs.flutter(this)
     
     // Adhan playback state
     private var mediaPlayer: MediaPlayer? = null
@@ -94,6 +97,14 @@ class AdhanForegroundService : Service() {
     private var baselineMusicVolume: Int = -1
     private var baselineAlarmVolume: Int = -1
     private var baselineRingVolume: Int = -1
+    private var baselineRoute: String = ""
+
+    /** Identity of the current audio outputs (detects BT/headset changes). */
+    private fun outputRouteSignature(): String = try {
+        (audioManager ?: getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+            .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .map { it.type }.sorted().joinToString(",")
+    } catch (e: Exception) { "" }
     private var volumeChangeDebounceRunnable: Runnable? = null
     private val VOLUME_DEBOUNCE_MS = 50L  // Debounce window
     
@@ -104,6 +115,17 @@ class AdhanForegroundService : Service() {
     // Max volume override
     private var maxVolumeOverrideEnabled = false
     private var savedAlarmVolume: Int = -1  // To restore after playback
+
+    // Held from the adhan trigger until playback ends/fails, so the CPU
+    // can't suspend between the alarm and the first audio frame.
+    private var playbackWakeLock: android.os.PowerManager.WakeLock? = null
+    // Fallback to the bundled adhan was already attempted for this playback
+    private var triedBundledFallback = false
+    // Power-button heuristic state
+    private var playbackStartedAt = 0L
+    private var screenOnAt = 0L
+    private var screenWokeItself = false
+    private var userPresentSinceScreenOn = false
     
     // Prayer names
     private val prayerNamesEn = arrayOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
@@ -147,10 +169,10 @@ class AdhanForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
         Log.d(TAG, "Service created")
         createNotificationChannel()
         createAdhanPlayingChannel()
+        restorePersistedAlarmVolume()
         
         // Keep every prayer alarm (and the midnight refresh) armed. Idempotent
         // and never throws (exact-alarm permission is handled inside).
@@ -376,100 +398,202 @@ class AdhanForegroundService : Service() {
             return
         }
 
+        // Never play over a phone/VoIP call
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION) {
+            Log.d(TAG, "In a call - not playing the adhan")
+            return
+        }
+
         // Store current playback info
         isAdhanPlaying = true
+        triedBundledFallback = false
         currentOccurrenceKey = occurrenceKey
         currentPrayerName = prayerName
         currentPrayerTime = prayerTime
         currentIsArabic = isArabic
         currentLanguageCode = prefs.getString("flutter.app_language", if (isArabic) "ar" else "en") ?: "en"
-        
-        // Check max volume override setting
-        maxVolumeOverrideEnabled = prefs.getBoolean("flutter.max_volume_override", false)
-        if (maxVolumeOverrideEnabled) {
-            // Save current alarm volume and set to max
-            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            savedAlarmVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
-            val maxVolume = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            am.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
-            Log.d(TAG, "Max volume override enabled: saved=$savedAlarmVolume, set to max=$maxVolume")
-        }
-        
-        // Vibrate first
-        vibrateForAdhan()
-        
-        // Play audio
-        try {
-            mediaPlayer?.release()
-            mediaPlayer = MediaPlayer().apply {
-                if (isAsset) {
-                    // Asset file - use flutter_assets path
-                    val assetPath = if (adhanPath.startsWith("assets/")) {
-                        "flutter_assets/$adhanPath"
-                    } else {
-                        "flutter_assets/assets/audio/adhan.mp3"
-                    }
-                    Log.d(TAG, "Playing asset: $assetPath")
-                    val afd: AssetFileDescriptor = assets.openFd(assetPath)
-                    setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                    afd.close()
-                } else {
-                    // Custom file from app storage
-                    Log.d(TAG, "Playing file: $adhanPath")
-                    setDataSource(adhanPath)
-                }
-                
-                setAudioAttributes(AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build())
-                
-                setOnPreparedListener {
-                    Log.d(TAG, "MediaPlayer prepared, starting playback after delay")
-                    // Small delay to let Android audio routing and AudioFocus settle
-                    // This prevents the "stuttering" effect on Adhan start
-                    handler.postDelayed({
-                        try {
-                            if (isAdhanPlaying && mediaPlayer != null) {
-                                start()
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Error starting playback after delay: ${e.message}")
-                        }
-                    }, 400)
-                }
-                
-                setOnCompletionListener {
-                    Log.d(TAG, "Adhan playback completed")
-                    stopAdhanPlayback()
-                }
-                
-                setOnErrorListener { _, what, extra ->
-                    Log.e(TAG, "MediaPlayer error: what=$what, extra=$extra")
-                    stopAdhanPlayback()
-                    true
-                }
-                
-                prepareAsync()
-            }
-            Log.d(TAG, "MediaPlayer initialized")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error starting Adhan playback: ${e.message}")
+        acquirePlaybackWakeLock()
+
+        // Audio focus BEFORE playing: pauses music (it resumes afterwards) and
+        // tells us about calls. Refused focus → don't start.
+        if (!requestAdhanAudioFocus()) {
+            Log.w(TAG, "Audio focus refused - not playing the adhan")
             isAdhanPlaying = false
             currentOccurrenceKey = null
             currentPrayerName = null
             currentPrayerTime = null
-            restoreAlarmVolumeIfOverridden()
+            releasePlaybackWakeLock()
             return
         }
-        
+
+        // Check max volume override setting
+        maxVolumeOverrideEnabled = prefs.getBoolean("flutter.max_volume_override", false)
+        if (maxVolumeOverrideEnabled) {
+            try {
+                savedAlarmVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
+                // Persist so a crash/kill mid-adhan can't leave alarms at max
+                NativePrefs.native(this).edit().putInt(KEY_SAVED_ALARM_VOLUME, savedAlarmVolume).apply()
+                am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+                Log.d(TAG, "Max volume override enabled: saved=$savedAlarmVolume")
+            } catch (e: Exception) {
+                Log.e(TAG, "Max volume override failed: ${e.message}")
+                savedAlarmVolume = -1
+            }
+        }
+
+        // Vibrate first
+        vibrateForAdhan()
+
+        if (!preparePlayer(adhanPath, isAsset)) {
+            // Unreadable custom file / bad codec → bundled adhan
+            if (!preparePlayer(AdhanAlarmReceiver.MEDINA_ADHAN, true)) {
+                Log.e(TAG, "Error starting Adhan playback (bundled fallback failed too)")
+                isAdhanPlaying = false
+                currentOccurrenceKey = null
+                currentPrayerName = null
+                currentPrayerTime = null
+                restoreAlarmVolumeIfOverridden()
+                abandonAdhanAudioFocus()
+                releasePlaybackWakeLock()
+                return
+            }
+            triedBundledFallback = true
+        }
+
         // Update notification to "Adhan is playing" mode
         updateToPlayingNotification()
-        
+
         // Register hardware stop listeners (power button, volume buttons)
         registerHardwareStopListeners()
     }
-    
+
+    /**
+     * Create and asynchronously prepare the MediaPlayer for [path]. Returns
+     * false if the source can't even be opened. Errors during preparation
+     * (e.g. unsupported codec) fall back to the bundled adhan once.
+     */
+    private fun preparePlayer(path: String, isAsset: Boolean): Boolean {
+        mediaPlayer?.release()
+        mediaPlayer = null
+        val player = MediaPlayer()
+        try {
+            if (isAsset) {
+                val assetPath = if (path.startsWith("assets/")) "flutter_assets/$path"
+                                else "flutter_assets/${AdhanAlarmReceiver.MEDINA_ADHAN}"
+                assets.openFd(assetPath).use { afd ->
+                    player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                }
+            } else {
+                player.setDataSource(path)
+            }
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            // Keep the CPU awake while the adhan plays with the screen off
+            player.setWakeMode(this, android.os.PowerManager.PARTIAL_WAKE_LOCK)
+            player.setOnPreparedListener {
+                // Small delay lets audio routing and focus settle (avoids a
+                // stutter on the first syllable); the wake lock covers it.
+                handler.postDelayed({
+                    try {
+                        if (isAdhanPlaying && mediaPlayer === player) player.start()
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error starting playback after delay: ${e.message}")
+                        stopAdhanPlayback()
+                    }
+                }, 300)
+            }
+            player.setOnCompletionListener {
+                Log.d(TAG, "Adhan playback completed")
+                stopAdhanPlayback()
+            }
+            player.setOnErrorListener { _, what, extra ->
+                Log.e(TAG, "MediaPlayer error: what=$what, extra=$extra")
+                if (isAdhanPlaying && !triedBundledFallback && !player.isPlaying) {
+                    triedBundledFallback = true
+                    handler.post {
+                        if (!preparePlayer(AdhanAlarmReceiver.MEDINA_ADHAN, true)) stopAdhanPlayback()
+                    }
+                } else {
+                    stopAdhanPlayback()
+                }
+                true
+            }
+            mediaPlayer = player
+            player.prepareAsync()
+            return true
+        } catch (e: Exception) {
+            Log.e(TAG, "Cannot open adhan source $path: ${e.message}")
+            try { player.release() } catch (_: Exception) {}
+            if (mediaPlayer === player) mediaPlayer = null
+            return false
+        }
+    }
+
+    private fun acquirePlaybackWakeLock() {
+        if (playbackWakeLock?.isHeld == true) return
+        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        playbackWakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Salati::AdhanPlayback").apply {
+            setReferenceCounted(false)
+            acquire(12 * 60 * 1000L) // hard cap: longer than any adhan
+        }
+    }
+
+    private fun releasePlaybackWakeLock() {
+        try {
+            playbackWakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {}
+        playbackWakeLock = null
+    }
+
+    /** Request transient focus; false if refused (e.g. during a call). */
+    private fun requestAdhanAudioFocus(): Boolean {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager = am
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener({ change ->
+                Log.d(TAG, "Audio focus change: $change")
+                if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    // Incoming call or another alarm took over
+                    if (isAdhanPlaying) stopAdhanPlayback()
+                }
+            }, handler)
+            .build()
+        audioFocusRequest = request
+        return am.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_FAILED
+    }
+
+    private fun abandonAdhanAudioFocus() {
+        audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+        audioFocusRequest = null
+    }
+
+    /** Restore an alarm volume saved by a process that died mid-adhan. */
+    private fun restorePersistedAlarmVolume() {
+        val native = NativePrefs.native(this)
+        val saved = native.getInt(KEY_SAVED_ALARM_VOLUME, -1)
+        if (saved >= 0 && !isAdhanPlaying) {
+            try {
+                (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+                    .setStreamVolume(AudioManager.STREAM_ALARM, saved, 0)
+                Log.d(TAG, "Restored alarm volume $saved left by an interrupted adhan")
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not restore alarm volume: ${e.message}")
+            }
+            native.edit().remove(KEY_SAVED_ALARM_VOLUME).apply()
+        }
+    }
+
     /**
      * Stop Adhan playback and revert notification
      */
@@ -491,8 +615,10 @@ class AdhanForegroundService : Service() {
         currentOccurrenceKey = null
         currentPrayerName = null
         currentPrayerTime = null
-        
+
         restoreAlarmVolumeIfOverridden()
+        abandonAdhanAudioFocus()
+        releasePlaybackWakeLock()
 
         // Cancel the playing notification
         val manager = getSystemService(NotificationManager::class.java)
@@ -540,6 +666,7 @@ class AdhanForegroundService : Service() {
                 Log.e(TAG, "Error restoring volume: ${e.message}")
             }
             savedAlarmVolume = -1
+            NativePrefs.native(this).edit().remove(KEY_SAVED_ALARM_VOLUME).apply()
         }
     }
     
@@ -547,29 +674,9 @@ class AdhanForegroundService : Service() {
      * Vibrate for Adhan (3 pulses)
      */
     private fun vibrateForAdhan() {
-        try {
-            val pattern = longArrayOf(0, 500, 200, 500, 200, 500)
-            
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vibratorManager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                val vibrator = vibratorManager.defaultVibrator
-                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-            } else {
-                @Suppress("DEPRECATION")
-                val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator.vibrate(pattern, -1)
-                }
-            }
-            Log.d(TAG, "Vibration triggered")
-        } catch (e: Exception) {
-            Log.e(TAG, "Vibration error: ${e.message}")
-        }
+        PrayerTimeNotifier.vibrateAlarm(this)
     }
-    
+
     /**
      * Register listeners for hardware button stop (power button via screen off, volume buttons)
      * Uses multi-stream ContentObserver for robust volume key detection
@@ -578,61 +685,64 @@ class AdhanForegroundService : Service() {
         Log.d(TAG, "Registering hardware stop listeners with multi-stream volume observer")
         
         // Initialize AudioManager
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        
-        // Request audio focus with AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-        // Some devices ignore EXCLUSIVE when other media is playing
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val audioAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build()
-            
-            audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                .setAudioAttributes(audioAttributes)
-                .setOnAudioFocusChangeListener { focusChange ->
-                    Log.d(TAG, "Audio focus change: $focusChange")
-                }
-                .build()
-            
-            val result = audioManager?.requestAudioFocus(audioFocusRequest!!)
-            Log.d(TAG, "Audio focus request result: $result")
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager?.requestAudioFocus(
-                { Log.d(TAG, "Audio focus change (legacy)") },
-                AudioManager.STREAM_ALARM,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-            )
-        }
+        if (audioManager == null) audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         
         // Store baseline volumes for ALL relevant streams
         baselineMusicVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1
         baselineAlarmVolume = audioManager?.getStreamVolume(AudioManager.STREAM_ALARM) ?: -1
         baselineRingVolume = audioManager?.getStreamVolume(AudioManager.STREAM_RING) ?: -1
+        baselineRoute = outputRouteSignature()
         Log.d(TAG, "Baseline volumes - Music: $baselineMusicVolume, Alarm: $baselineAlarmVolume, Ring: $baselineRingVolume")
         
         // Initialize MediaSession (callback only, no VolumeProvider)
         initMediaSession()
         
-        // Register screen off receiver (power button detection)
-        // Note: This also fires for tap-to-sleep gestures on some phones
+        // Power-button stop. SCREEN_OFF alone can't tell a power press from a
+        // timeout, so ignore the one case that used to cut adhans short: the
+        // screen woke by itself as the adhan started (wake-on-notification)
+        // and then timed out without the user unlocking.
+        playbackStartedAt = android.os.SystemClock.elapsedRealtime()
+        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        screenOnAt = if (pm.isInteractive) playbackStartedAt else 0L
+        screenWokeItself = false
+        userPresentSinceScreenOn = false
         screenOffReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == Intent.ACTION_SCREEN_OFF && isAdhanPlaying) {
-                    Log.d(TAG, "Screen off detected - stopping Adhan")
-                    handler.post { stopAdhanPlayback() }
+                if (!isAdhanPlaying) return
+                val now = android.os.SystemClock.elapsedRealtime()
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_ON -> {
+                        screenOnAt = now
+                        userPresentSinceScreenOn = false
+                        // Faster than a human reaction to the adhan → the
+                        // notification woke the screen, not the user
+                        screenWokeItself = now - playbackStartedAt < 1500
+                    }
+                    Intent.ACTION_USER_PRESENT -> userPresentSinceScreenOn = true
+                    Intent.ACTION_SCREEN_OFF -> {
+                        if (screenWokeItself && !userPresentSinceScreenOn) {
+                            Log.d(TAG, "Screen timed out after self-wake - keep playing")
+                            screenWokeItself = false
+                            return
+                        }
+                        Log.d(TAG, "Screen off (power button) - stopping Adhan")
+                        handler.post { stopAdhanPlayback() }
+                    }
                 }
             }
         }
-        val screenFilter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(screenOffReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             registerReceiver(screenOffReceiver, screenFilter)
         }
-        Log.d(TAG, "Screen off receiver registered")
-        
+        Log.d(TAG, "Screen receivers registered")
+
         // Register robust multi-stream volume observer
         // This observes Settings.System for ANY volume change (Music, Alarm, Ring)
         // Only stops adhan when volume VALUES actually change (button press)
@@ -645,7 +755,12 @@ class AdhanForegroundService : Service() {
                 val currentAlarm = audioManager?.getStreamVolume(AudioManager.STREAM_ALARM) ?: baselineAlarmVolume
                 val currentRing = audioManager?.getStreamVolume(AudioManager.STREAM_RING) ?: baselineRingVolume
                 
-                val musicChanged = currentMusic != baselineMusicVolume
+                // Bluetooth headphones/car connecting mid-adhan changes the
+                // MUSIC index by itself — only treat it as a key press when
+                // no audio device change explains it (alarm/ring changed, or
+                // music changed while the output route stayed the same).
+                val routeChanged = outputRouteSignature() != baselineRoute
+                val musicChanged = currentMusic != baselineMusicVolume && !routeChanged
                 val alarmChanged = currentAlarm != baselineAlarmVolume
                 val ringChanged = currentRing != baselineRingVolume
                 
@@ -754,18 +869,6 @@ class AdhanForegroundService : Service() {
         }
         mediaSession = null
         
-        // Abandon audio focus
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest?.let {
-                audioManager?.abandonAudioFocusRequest(it)
-                Log.d(TAG, "Audio focus abandoned")
-            }
-            audioFocusRequest = null
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager?.abandonAudioFocus(null)
-        }
-        
         // Unregister screen off receiver
         screenOffReceiver?.let {
             try {
@@ -792,13 +895,12 @@ class AdhanForegroundService : Service() {
         baselineMusicVolume = -1
         baselineAlarmVolume = -1
         baselineRingVolume = -1
-        audioManager = null
     }
     
     /**
      * Update notification to "Adhan is playing" mode with premium UX
-     * Features:
-     * - Full-screen intent for lock screen visibility
+     * Features (no full-screen intent: USE_FULL_SCREEN_INTENT isn't declared
+     * — Play restricts it to calling/alarm-clock apps — so it was ignored):
      * - MediaStyle for prominent action buttons
      * - Colored notification for visual distinction
      * - Large icon with mosque imagery
@@ -836,9 +938,9 @@ class AdhanForegroundService : Service() {
         }
         
         val subText = when (currentLanguageCode) {
-            "ar" -> "اضغط لإيقاف الأذان"
-            "fr" -> "Appuyez pour arrêter l'Adhan"
-            else -> "Tap to stop Adhan"
+            "ar" -> "زر الصوت أو «إيقاف» لإيقاف الأذان"
+            "fr" -> "Touche volume ou « Arrêter » pour couper"
+            else -> "Volume key or Stop to silence"
         }
         
         // Create STOP action with more visible icon
@@ -864,12 +966,7 @@ class AdhanForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         
-        // Full-screen intent for lock screen - shows notification in full-screen mode
-        val fullScreenPendingIntent = PendingIntent.getActivity(
-            this, 100, openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        
+
         // Use BigTextStyle for expanded view
         val bigTextStyle = NotificationCompat.BigTextStyle()
             .setBigContentTitle(title)
@@ -882,7 +979,7 @@ class AdhanForegroundService : Service() {
             .setContentText(body)
             .setSubText(subText)
             .setStyle(bigTextStyle)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_adhan)
             .setColor(0xFF1565C0.toInt()) // Blue color for notification accent
             .setColorized(true) // Enable colored notification background
             .setOngoing(true)
@@ -893,7 +990,6 @@ class AdhanForegroundService : Service() {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setContentIntent(openAppPendingIntent)
-            .setFullScreenIntent(fullScreenPendingIntent, true) // Full-screen intent for lock screen
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, stopLabel, stopPendingIntent)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setDeleteIntent(stopPendingIntent) // Stop when notification dismissed
@@ -991,7 +1087,16 @@ class AdhanForegroundService : Service() {
 
         val status = computePrayerStatus(now, lang, occurrences)
         // Body: prayer name + time (the countdown is the chronometer)
-        val body = "${status.prayerName} ${status.prayerTime}"
+        var body = "${status.prayerName} ${status.prayerTime}"
+        // Past the pre-calculated horizon the times are projected from an old
+        // day (they drift and ignore DST) — say so instead of being silently wrong.
+        if (occurrences.any { it?.first?.isProjected == true }) {
+            body += when (lang) {
+                "ar" -> " • افتح التطبيق لتحديث المواقيت"
+                "fr" -> " • Ouvrez l'app pour actualiser"
+                else -> " • Open the app to update times"
+            }
+        }
         return LiveContent(
             title = title,
             body = body,

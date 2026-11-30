@@ -21,6 +21,9 @@ class CachedAppState {
   final MadhabId madhab;
   final DateTime updatedAt;
 
+  /// ISO 3166-1 alpha-2 country of the cached location ('' if unknown).
+  final String isoCountryCode;
+
   CachedAppState({
     required this.latitude,
     required this.longitude,
@@ -35,6 +38,7 @@ class CachedAppState {
     required this.madhab,
     required this.updatedAt,
     required this.isManualMethod,
+    this.isoCountryCode = '',
   });
 
   /// Check if prayer times are for today
@@ -80,6 +84,14 @@ class PrayerTimesCacheService {
   static const _keyIsManualMethod = 'cached_is_manual_method';
   static const _keyMadhabId = 'cached_madhab_id';
   static const _keyUpdatedAt = 'cached_updated_at';
+  static const _keyIsoCountry = 'cached_iso_country';
+  static const _keyIsManualMadhab = 'cached_is_manual_madhab';
+
+  /// Horizon-dip (altitude) correction from GPS altitude. Off by default:
+  /// GPS altitude is ellipsoid height (noisy, often ±50 m) and official
+  /// timetables use sea-level times, so it made plateau cities' Maghrib
+  /// several minutes later than local mosques.
+  static const keyElevationCorrection = 'elevation_correction_enabled';
 
   // Qibla cache keys
   static const _keyQiblaDirection = 'cached_qibla_direction';
@@ -210,6 +222,7 @@ class PrayerTimesCacheService {
     final isManualMethod = prefs.getBool(_keyIsManualMethod) ?? false;
     final madhabId = prefs.getInt(_keyMadhabId) ?? 1;
     final updatedAt = prefs.getInt(_keyUpdatedAt) ?? 0;
+    final iso = prefs.getString(_keyIsoCountry) ?? '';
 
     AlAdhanResponse? prayerTimes;
     if (prayerTimesJson != null) {
@@ -251,6 +264,7 @@ class PrayerTimesCacheService {
       isManualMethod: isManualMethod,
       madhab: madhab,
       updatedAt: DateTime.fromMillisecondsSinceEpoch(updatedAt),
+      isoCountryCode: iso,
     );
   }
 
@@ -311,6 +325,30 @@ class PrayerTimesCacheService {
     }
   }
 
+  // ========== COUNTRY / MADHAB / ELEVATION ==========
+
+  /// Persist the country of the current location (drives "Auto" method).
+  Future<void> saveIsoCountry(String iso) async {
+    if (iso.isEmpty) return;
+    final prefs = await _preferences;
+    await prefs.setString(_keyIsoCountry, iso.toUpperCase());
+  }
+
+  Future<bool> loadIsManualMadhab() async {
+    final prefs = await _preferences;
+    return prefs.getBool(_keyIsManualMadhab) ?? false;
+  }
+
+  Future<bool> loadElevationCorrection() async {
+    final prefs = await _preferences;
+    return prefs.getBool(keyElevationCorrection) ?? false;
+  }
+
+  Future<void> saveElevationCorrection(bool enabled) async {
+    final prefs = await _preferences;
+    await prefs.setBool(keyElevationCorrection, enabled);
+  }
+
   // ========== SETTINGS (legacy support) ==========
 
   /// Save calculation method setting
@@ -347,11 +385,13 @@ class PrayerTimesCacheService {
     return CalculationMethodId.mwl;
   }
 
-  /// Save madhab setting
-  Future<void> saveMadhab(MadhabId madhab) async {
+  /// Save madhab setting ([isManual]: chosen by the user, so country-based
+  /// auto-detection must not override it).
+  Future<void> saveMadhab(MadhabId madhab, {bool isManual = true}) async {
     final prefs = await _preferences;
     await prefs.setInt(_keySettingsMadhab, madhab.id);
     await prefs.setInt(_keyMadhabId, madhab.id);
+    await prefs.setBool(_keyIsManualMadhab, isManual);
   }
 
   /// Load madhab setting

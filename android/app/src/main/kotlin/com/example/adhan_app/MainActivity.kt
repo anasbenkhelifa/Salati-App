@@ -216,12 +216,12 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun isEnabled(): Boolean {
-        return getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return NativePrefs.native(this)
             .getBoolean(KEY_ENABLED, false)
     }
 
     private fun setEnabled(enabled: Boolean) {
-        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        NativePrefs.native(this)
             .edit()
             .putBoolean(KEY_ENABLED, enabled)
             .apply()

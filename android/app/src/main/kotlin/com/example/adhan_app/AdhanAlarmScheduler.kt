@@ -35,7 +35,6 @@ object AdhanAlarmScheduler {
     // Native prefs (shared with BootReceiver/MainActivity) used to remember
     // which date the fallback alarm targets, so it can be cancelled when a
     // real alarm for that same day is scheduled
-    private const val NATIVE_PREFS_NAME = "adhan_live_prefs"
     private const val KEY_FALLBACK_FAJR_DATE = "fallback_fajr_date"
     // Written by AdhanAlarmReceiver: the last occurrence that actually fired
     const val KEY_LAST_FIRED_OCCURRENCE = "last_fired_occurrence"
@@ -169,7 +168,7 @@ object AdhanAlarmScheduler {
         )
         alarmManager.cancel(pendingIntent)
 
-        context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE)
+        NativePrefs.native(context)
             .edit()
             .remove(KEY_FALLBACK_FAJR_DATE)
             .apply()
@@ -184,7 +183,7 @@ object AdhanAlarmScheduler {
         prayerName: String,
         prayerEpochMillis: Long
     ) {
-        val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val prefs = NativePrefs.flutter(context)
         
         // Check if pre-adhan is globally enabled. Default TRUE to match the
         // toggle's on-by-default display in the Controls screen (the key is not
@@ -370,7 +369,7 @@ object AdhanAlarmScheduler {
      */
     fun nextOccurrences(context: Context, now: Long = System.currentTimeMillis()): Array<Pair<PrayerDay, Long>?> {
         val days = (-1..1).mapNotNull { getPrayerDay(context, dayOffset(it)) }
-        val lastFired = context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE)
+        val lastFired = NativePrefs.native(context)
             .getString(KEY_LAST_FIRED_OCCURRENCE, null)
         return Array(5) { i ->
             var best: Pair<PrayerDay, Long>? = null
@@ -418,6 +417,8 @@ object AdhanAlarmScheduler {
         }
         MidnightRefreshReceiver.scheduleMidnightAlarm(context)
         LiveNotification.scheduleWindowAlarm(context)
+        // Keep a Direct Boot copy so a locked reboot can re-arm these
+        NativePrefs.mirrorForDirectBoot(context)
         return scheduled
     }
 
@@ -463,13 +464,13 @@ object AdhanAlarmScheduler {
      * the requested date (stale, flagged [PrayerDay.isProjected]).
      */
     fun getPrayerDay(context: Context, date: Calendar): PrayerDay? {
-        val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val prefs = NativePrefs.flutter(context)
         val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date.time)
 
         val byDateJson = prefs.getString("flutter.cached_prayer_times_by_date", null)
         if (!byDateJson.isNullOrEmpty()) {
             try {
-                val dayJson = JSONObject(byDateJson).optJSONObject(dateKey)
+                val dayJson = parsedByDate(byDateJson).optJSONObject(dateKey)
                 if (dayJson != null) {
                     val day = prayerDayFromJson(dateKey, date, dayJson, isProjected = false)
                     if (day != null) return day
@@ -493,6 +494,21 @@ object AdhanAlarmScheduler {
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing prayer times: $e")
             null
+        }
+    }
+
+    // Parsed multi-day cache, reused while the stored string is unchanged
+    // (~55 KB; read by the live notification every few seconds).
+    private var parsedSource: String? = null
+    private var parsedCache: JSONObject? = null
+
+    @Synchronized
+    private fun parsedByDate(json: String): JSONObject {
+        val cached = parsedCache
+        if (cached != null && json == parsedSource) return cached
+        return JSONObject(json).also {
+            parsedSource = json
+            parsedCache = it
         }
     }
 

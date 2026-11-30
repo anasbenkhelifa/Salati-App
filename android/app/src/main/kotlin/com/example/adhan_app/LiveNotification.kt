@@ -29,7 +29,7 @@ object LiveNotification {
 
     /** Current mode: Flutter's `live_notification_mode`, or the legacy flag. */
     fun mode(context: Context): Int {
-        val flutter = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val flutter = NativePrefs.flutter(context)
         if (flutter.contains("flutter.live_notification_mode")) {
             return try {
                 flutter.getLong("flutter.live_notification_mode", 1L).toInt()
@@ -38,7 +38,7 @@ object LiveNotification {
             }
         }
         // Never configured in Flutter: fall back to the native enabled flag
-        val legacyEnabled = context.getSharedPreferences(BootReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+        val legacyEnabled = NativePrefs.native(context)
             .getBoolean(BootReceiver.KEY_ENABLED, false)
         return if (legacyEnabled) MODE_ALWAYS else MODE_OFF
     }

@@ -174,10 +174,10 @@ class AdhanSelectionService extends ChangeNotifier {
     // Remove from list
     _customAdhans.removeWhere((a) => a.id == adhanId);
 
-    // Reset selections using this adhan to default
+    // Reset selections using this adhan to the default (Medina)
     for (final key in prayerKeys) {
       if (_selections[key] == adhanId) {
-        _selections[key] = 'default';
+        _selections[key] = 'medina'; // the app's default adhan
       }
     }
 

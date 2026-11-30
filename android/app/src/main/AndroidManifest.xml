@@ -60,6 +60,7 @@
         <!-- Foreground Service for live notification + Adhan playback -->
         <service
             android:name=".AdhanForegroundService"
+            android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="specialUse|mediaPlayback">
             <property
@@ -70,21 +71,25 @@
         <!-- BroadcastReceiver to restart notification if dismissed -->
         <receiver
             android:name=".NotificationDismissReceiver"
+            android:directBootAware="true"
             android:exported="false" />
         
         <!-- BroadcastReceiver for Adhan notification action buttons -->
         <receiver
             android:name=".AdhanActionReceiver"
+            android:directBootAware="true"
             android:exported="false" />
         
         <!-- BroadcastReceiver for AlarmManager exact alarms -->
         <receiver
             android:name=".AdhanAlarmReceiver"
+            android:directBootAware="true"
             android:exported="false" />
         
         <!-- BroadcastReceiver for pre-adhan reminder notifications -->
         <receiver
             android:name=".PreAdhanReceiver"
+            android:directBootAware="true"
             android:exported="false" />
         
         <!-- Home screen widget provider -->
@@ -125,19 +130,26 @@
              next prayer's display window opens -->
         <receiver
             android:name=".LiveWindowReceiver"
+            android:directBootAware="true"
             android:exported="false" />
 
         <!-- Midnight receiver to refresh alarms daily -->
         <receiver
             android:name=".MidnightRefreshReceiver"
+            android:directBootAware="true"
             android:exported="false" />
         
-        <!-- Boot receiver to restart service after reboot -->
+        <!-- Boot receiver: re-arms alarms after reboot (also before the first
+             unlock via LOCKED_BOOT_COMPLETED + Direct Boot mirror), app
+             update, clock/timezone change and exact-alarm permission grant.
+             Components marked directBootAware read prefs only via NativePrefs. -->
         <receiver
             android:name=".BootReceiver"
+            android:directBootAware="true"
             android:exported="true"
             android:enabled="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />

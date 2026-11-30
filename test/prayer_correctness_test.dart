@@ -6,6 +6,9 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:intl/intl.dart';
 import 'package:adhan_app/data/services/prayer_times_api_service.dart';
 import 'package:adhan_app/data/services/prayer_schedule.dart';
+import 'package:adhan_app/data/services/prayer_method_resolver.dart';
+import 'package:adhan_app/domain/providers/prayer_times_api_provider.dart'
+    show computePrayerTimesByDateInBackground;
 
 /// Regression tests for the critical calculation bugs: DST-day offsets,
 /// high-latitude Isha/Fajr collapse, polar crashes, renamed timezones, and
@@ -195,5 +198,61 @@ void main() {
     expect(RegExp(r'Ø[\u0080-ÿ]|Ù[\u0080-ÿ]|Ã[\u0080-¿]|ðŸ')
         .hasMatch(src), isFalse);
     expect(src.contains('جمعة مباركة'), isTrue);
+  });
+
+  test('multi-day cache builds on a background isolate', () async {
+    final byDate = await computePrayerTimesByDateInBackground(
+      lat: 36.75,
+      lng: 3.06,
+      method: CalculationMethodId.algeria,
+      madhab: MadhabId.shafi,
+      elevation: 0,
+      startDay: DateTime(2026, 3, 1),
+      days: 40,
+    );
+    expect(byDate.length, 40);
+    final first = AlAdhanTimings.fromJson(byDate['2026-03-01']!);
+    expect(first.hasInstants, isTrue);
+    expect(byDate['2026-04-09'], isNotNull);
+  });
+
+  group('country defaults', () {
+    test('methods', () {
+      expect(PrayerMethodResolver.resolveFromCountry('ma'),
+          CalculationMethodId.morocco);
+      expect(PrayerMethodResolver.resolveFromCountry('TN'),
+          CalculationMethodId.tunisia);
+      expect(PrayerMethodResolver.resolveFromCountry('AE'),
+          CalculationMethodId.dubai);
+      expect(PrayerMethodResolver.resolveFromCountry('KW'),
+          CalculationMethodId.kuwait);
+      expect(PrayerMethodResolver.resolveFromCountry('QA'),
+          CalculationMethodId.qatar);
+      expect(PrayerMethodResolver.resolveFromCountry('SA'),
+          CalculationMethodId.ummAlQura);
+      expect(PrayerMethodResolver.resolveFromCountry('DZ'),
+          CalculationMethodId.algeria);
+      expect(PrayerMethodResolver.resolveFromCountry(''),
+          CalculationMethodId.mwl);
+    });
+
+    test('Asr school', () {
+      expect(PrayerMethodResolver.resolveMadhab('PK'), MadhabId.hanafi);
+      expect(PrayerMethodResolver.resolveMadhab('uz'), MadhabId.hanafi);
+      expect(PrayerMethodResolver.resolveMadhab('DZ'), MadhabId.shafi);
+      expect(PrayerMethodResolver.resolveMadhab(''), MadhabId.shafi);
+    });
+
+    test('method ids are unique (they are persisted)', () {
+      final ids = CalculationMethodId.values.map((m) => m.id).toList();
+      expect(ids.toSet().length, ids.length);
+    });
+
+    test('every method computes a well-ordered day', () async {
+      for (final m in CalculationMethodId.values) {
+        final r = await calc(33.57, -7.59, DateTime(2026, 6, 21), method: m);
+        expectStrictlyOrdered(r.timings);
+      }
+    });
   });
 }

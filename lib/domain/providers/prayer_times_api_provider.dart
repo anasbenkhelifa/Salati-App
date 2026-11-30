@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:timezone/timezone.dart' as tz;
+import 'package:timezone/data/latest_all.dart' as tz_data;
 import '../../data/services/prayer_times_api_service.dart';
 import '../../data/services/prayer_schedule.dart';
 import '../../data/services/prayer_times_cache_service.dart';
@@ -42,6 +44,8 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   CalculationMethodId _method = CalculationMethodId.mwl;
   bool _isManualMethod = false;
   MadhabId _madhab = MadhabId.shafi;
+  bool _isManualMadhab = false;
+  bool _elevationCorrection = false;
 
   // Location (from cache)
   double? _latitude;
@@ -51,7 +55,10 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   String _cityAr = '';
   String _countryEn = '';
   String _countryAr = '';
-  String _isoCountryCode = 'DZ';
+  // Country of the current location ('' = unknown). Persisted so "Auto"
+  // method detection works after a restart (it used to default to 'DZ' and
+  // switch every user to the Algeria method).
+  String _isoCountryCode = '';
   DateTime? _lastUpdatedAt;
 
   // Debug info
@@ -102,7 +109,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   void _checkMidnightAndRefresh() { // Dual-architecture refresh
     if (_prayerTimesDate == null || _latitude == null || _longitude == null) return;
     
-    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final today = DateFormat('yyyy-MM-dd', 'en_US').format(DateTime.now());
     if (_prayerTimesDate != today) {
       debugPrint('[PrayerTimesApiProvider] Midnight passed! Auto-refreshing prayer times...');
       _setupMidnightTimer(); // Re-schedule next midnight precisely
@@ -130,6 +137,12 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   CalculationMethodId get method => _method;
   bool get isManualMethod => _isManualMethod;
   MadhabId get madhab => _madhab;
+  bool get isManualMadhab => _isManualMadhab;
+  bool get elevationCorrection => _elevationCorrection;
+  String get isoCountryCode => _isoCountryCode;
+
+  /// Altitude used for the horizon-dip correction (0 when disabled).
+  double get _effectiveElevation => _elevationCorrection ? _elevation : 0;
   double? get latitude => _latitude;
   double? get longitude => _longitude;
   String get requestUrl => _requestUrl;
@@ -226,6 +239,8 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     _method = await _cacheService.loadMethod();
     _isManualMethod = await _cacheService.loadIsManualMethod();
     _madhab = await _cacheService.loadMadhab();
+    _isManualMadhab = await _cacheService.loadIsManualMadhab();
+    _elevationCorrection = await _cacheService.loadElevationCorrection();
 
     // Check if setup was already done
     final setupDone = await _cacheService.isSetupDone();
@@ -292,6 +307,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     _method = cached.method;
     _isManualMethod = cached.isManualMethod;
     _madhab = cached.madhab;
+    _isoCountryCode = cached.isoCountryCode;
     _lastUpdatedAt = cached.updatedAt;
     _response = cached.prayerTimes;
     _isFromCache = true;
@@ -326,13 +342,19 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     debugPrint(
       '[PrayerTimesApiProvider] Refreshing prayer times in background...',
     );
-    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final today = DateFormat('yyyy-MM-dd', 'en_US').format(DateTime.now());
     _refreshPrayerTimesOnly(_latitude!, _longitude!, today);
   }
 
-  /// Number of days to pre-calculate ahead so alarms stay exact while the
-  /// phone is fully offline and the app isn't opened
-  static const int _daysToCacheAhead = 30;
+  /// Number of days to pre-calculate ahead so alarms, the live notification
+  /// and the widget stay exact while the app isn't opened (fully offline).
+  /// ~55 KB of JSON; computed in a background isolate.
+  static const int _daysToCacheAhead = 180;
+
+  /// Bumped on every multi-day cache build; a build that finishes after a
+  /// newer one started (location/method changed meanwhile) is discarded
+  /// instead of overwriting fresher data.
+  int _cacheGeneration = 0;
 
   /// Pre-calculate prayer times for the next [_daysToCacheAhead] days and
   /// store them date-keyed for the native side (alarms, foreground service,
@@ -341,28 +363,25 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   /// Must complete BEFORE alarms are (re)scheduled so the native scheduler
   /// reads fresh data.
   Future<void> _cacheMultiDayPrayerTimes(double lat, double lng) async {
+    final generation = ++_cacheGeneration;
+    final method = _method;
+    final madhab = _madhab;
+    final elevation = _effectiveElevation;
+    final now = DateTime.now();
+    final startDay = DateTime(now.year, now.month, now.day);
     try {
-      final byDate = <String, Map<String, dynamic>>{};
-      final dateFormat = DateFormat('yyyy-MM-dd', 'en_US');
-      final start = DateTime.now();
-
-      for (int i = 0; i < _daysToCacheAhead; i++) {
-        final date = DateTime(start.year, start.month, start.day + i);
-        final response = await _apiService.fetchPrayerTimesByCoordinates(
-          latitude: lat,
-          longitude: lng,
-          method: _method,
-          madhab: _madhab,
-          date: date,
-          elevation: _elevation,
-        );
-        // HH:mm (display, location wall clock) + absolute instants
-        // (FajrMs…IshaMs, NextFajrMs) that the native scheduler, live
-        // notification and widget use for exact, DST-safe timing.
-        final t = response.timings.toJsonMap()
-          ..remove('Imsak')
-          ..remove('Midnight');
-        byDate[dateFormat.format(date)] = t;
+      final byDate = await computePrayerTimesByDateInBackground(
+        lat: lat,
+        lng: lng,
+        method: method,
+        madhab: madhab,
+        elevation: elevation,
+        startDay: startDay,
+        days: _daysToCacheAhead,
+      );
+      if (generation != _cacheGeneration) {
+        debugPrint('[PrayerTimesApiProvider] Discarding stale multi-day cache');
+        return;
       }
 
       await _cacheService.savePrayerTimesByDate(byDate);
@@ -393,7 +412,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
         method: _method,
         madhab: _madhab,
         date: DateTime.now(),
-        elevation: _elevation,
+        elevation: _effectiveElevation,
       );
 
       _response = response;
@@ -459,7 +478,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       // in loading.
       debugPrint('[PrayerTimesApiProvider] Setup permission phase failed: $e');
       _state = PrayerDataState.permissionDenied;
-      _errorMessage = 'Location permission request failed';
+      _errorMessage = 'locationPermissionDenied';
       notifyListeners();
     } finally {
       _setupInProgress = false;
@@ -477,7 +496,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     );
     if (!serviceEnabled) {
       _state = PrayerDataState.locationDisabled;
-      _errorMessage = 'Location services are disabled';
+      _errorMessage = 'locationServicesDisabled';
       notifyListeners();
       return;
     }
@@ -493,7 +512,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       // and leaving the GPS button dead ("location unavailable") forever.
       if (_hasRequestedLocationPermission) {
         _state = PrayerDataState.permissionDenied;
-        _errorMessage = 'Location permission denied';
+        _errorMessage = 'locationPermissionDenied';
         notifyListeners();
         return;
       }
@@ -508,7 +527,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       );
       if (permission == LocationPermission.denied) {
         _state = PrayerDataState.permissionDenied;
-        _errorMessage = 'Location permission denied';
+        _errorMessage = 'locationPermissionDenied';
         notifyListeners();
         return;
       }
@@ -516,7 +535,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
 
     if (permission == LocationPermission.deniedForever) {
       _state = PrayerDataState.permissionDenied;
-      _errorMessage = 'Location permission permanently denied';
+      _errorMessage = 'locationPermissionDeniedForever';
       notifyListeners();
       return;
     }
@@ -527,12 +546,17 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
 
       Position? position;
 
-      // Try last known position first for instant result
+      // Try last known position first for instant result — but only a
+      // recent one: a weeks-old fix (possibly from another country) must not
+      // become the home location.
       try {
-        position = await Geolocator.getLastKnownPosition();
-        if (position != null) {
+        final last = await Geolocator.getLastKnownPosition();
+        if (last != null &&
+            DateTime.now().difference(last.timestamp).abs() <
+                const Duration(hours: 6)) {
+          position = last;
           debugPrint(
-            '[PrayerTimesApiProvider] Using last known position instantly',
+            '[PrayerTimesApiProvider] Using recent last known position',
           );
         }
       } catch (e) {
@@ -555,7 +579,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       );
 
       // OPTIMIZATION: Resolve location first to get country code
-      final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final today = DateFormat('yyyy-MM-dd', 'en_US').format(DateTime.now());
 
       debugPrint('[PrayerTimesApiProvider] Resolving location & country code...');
       final location = await _locationService.getLocationNames(
@@ -564,17 +588,13 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       );
 
       if (location != null) {
-        final loc = location as BilingualLocation;
+        final loc = location;
         _cityEn = loc.cityEn;
         _cityAr = loc.cityAr;
         _countryEn = loc.countryEn;
         _countryAr = loc.countryAr;
-        _isoCountryCode = loc.isoCountryCode;
-        
-        // Auto-detect method if user hasn't explicitly set one manually
-        if (!_isManualMethod) {
-          _method = PrayerMethodResolver.resolveFromCountry(_isoCountryCode);
-        }
+        // Country → method & Asr school (unless chosen manually)
+        await _applyCountry(loc.isoCountryCode);
       }
 
       debugPrint('[PrayerTimesApiProvider] Fetching data in parallel using resolved method...');
@@ -586,7 +606,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
           method: _method,
           madhab: _madhab,
           date: DateTime.now(),
-          elevation: _elevation,
+          elevation: _effectiveElevation,
         ),
         // 2. Qibla (from IslamicAPI - included in prayer times response but fetch separately for reliability)
         _qiblaApiService.fetchQiblaDirection(
@@ -609,7 +629,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       await _cacheService.saveAppState(
         latitude: position.latitude,
         longitude: position.longitude,
-        elevation: _elevation,
+        elevation: _effectiveElevation,
         cityEn: _cityEn,
         cityAr: _cityAr,
         countryEn: _countryEn,
@@ -648,11 +668,25 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       );
     } catch (e) {
       _state = PrayerDataState.error;
-      _errorMessage = 'Setup failed: $e';
+      _errorMessage = 'setupFailed';
       debugPrint('[PrayerTimesApiProvider] First time setup error: $e');
     }
 
     notifyListeners();
+  }
+
+  /// Remember the location's country and, unless the user chose them
+  /// manually, pick the country's usual calculation method and Asr school.
+  Future<void> _applyCountry(String iso) async {
+    if (iso.isEmpty) return;
+    _isoCountryCode = iso.toUpperCase();
+    await _cacheService.saveIsoCountry(_isoCountryCode);
+    if (!_isManualMethod) {
+      _method = PrayerMethodResolver.resolveFromCountry(_isoCountryCode);
+    }
+    if (!_isManualMadhab) {
+      _madhab = PrayerMethodResolver.resolveMadhab(_isoCountryCode);
+    }
   }
 
   /// Manually refresh location - ONLY called when user taps "Update Location"
@@ -713,12 +747,14 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
         throw Exception('No location available (fresh fix throttled, no cached fix)');
       }
 
+      final prevLat = _latitude;
+      final prevLng = _longitude;
       _latitude = position.latitude;
       _longitude = position.longitude;
       _elevation = position.altitude; // metres above sea level (for horizon dip)
 
       // OPTIMIZATION: Resolve location first to get country code
-      final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final today = DateFormat('yyyy-MM-dd', 'en_US').format(DateTime.now());
 
       debugPrint('[PrayerTimesApiProvider] Resolving location & country code...');
       final location = await _locationService.getLocationNames(
@@ -727,17 +763,24 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       );
 
       if (location != null) {
-        final loc = location as BilingualLocation;
+        final loc = location;
         _cityEn = loc.cityEn;
         _cityAr = loc.cityAr;
         _countryEn = loc.countryEn;
         _countryAr = loc.countryAr;
-        _isoCountryCode = loc.isoCountryCode;
-
-        // Auto-detect method if user hasn't explicitly set one manually
-        if (!_isManualMethod) {
-          _method = PrayerMethodResolver.resolveFromCountry(_isoCountryCode);
-        }
+        // Country → method & Asr school (unless chosen manually)
+        await _applyCountry(loc.isoCountryCode);
+      } else if (prevLat == null ||
+          prevLng == null ||
+          (prevLat - position.latitude).abs() > 0.1 ||
+          (prevLng - position.longitude).abs() > 0.1) {
+        // Reverse geocoding failed (offline / no Google services) and the
+        // user moved >~10 km: don't keep showing the OLD city's name for the
+        // NEW coordinates. The UI falls back to "Current location".
+        _cityEn = '';
+        _cityAr = '';
+        _countryEn = '';
+        _countryAr = '';
       }
 
       debugPrint('[PrayerTimesApiProvider] Fetching data in parallel using resolved method...');
@@ -749,7 +792,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
           method: _method,
           madhab: _madhab,
           date: DateTime.now(),
-          elevation: _elevation,
+          elevation: _effectiveElevation,
         ),
         // 2. Qibla
         _qiblaApiService.fetchQiblaDirection(
@@ -773,7 +816,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       _cacheService.saveAppState(
         latitude: position.latitude,
         longitude: position.longitude,
-        elevation: _elevation,
+        elevation: _effectiveElevation,
         cityEn: _cityEn,
         cityAr: _cityAr,
         countryEn: _countryEn,
@@ -812,7 +855,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     } catch (e) {
       debugPrint('[PrayerTimesApiProvider] Location refresh failed: $e');
       _state = previousState;
-      _errorMessage = e.toString();
+      _errorMessage = 'locationUpdateFailed';
       notifyListeners();
       return false;
     } finally {
@@ -829,29 +872,52 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
 
       // Refresh prayer times with new method (using cached location)
       if (_latitude != null && _longitude != null) {
-        final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+        final today = DateFormat('yyyy-MM-dd', 'en_US').format(DateTime.now());
         await _refreshPrayerTimesOnly(_latitude!, _longitude!, today);
       }
     }
   }
 
-  /// Automatically resolve method based on country code
+  /// Automatically resolve method based on the location's country.
   Future<void> autoDetectMethod() async {
-    final detectedMethod = PrayerMethodResolver.resolveFromCountry(_isoCountryCode);
+    if (_isoCountryCode.isEmpty && _latitude != null && _longitude != null) {
+      // Country unknown (e.g. geocoding failed earlier): try again now.
+      final loc = await _locationService.getLocationNames(_latitude!, _longitude!);
+      if (loc != null && loc.isoCountryCode.isNotEmpty) {
+        _isoCountryCode = loc.isoCountryCode.toUpperCase();
+        await _cacheService.saveIsoCountry(_isoCountryCode);
+      }
+    }
+    final detectedMethod = _isoCountryCode.isEmpty
+        ? _method // still unknown: keep the current method, just mark it auto
+        : PrayerMethodResolver.resolveFromCountry(_isoCountryCode);
     await setMethod(detectedMethod, isManual: false);
   }
 
-  /// Update madhab and refetch
-  Future<void> setMadhab(MadhabId madhab) async {
-    if (_madhab != madhab) {
+  /// Update madhab (Asr school) and refetch. [isManual]=false lets future
+  /// location changes pick the country's usual school again.
+  Future<void> setMadhab(MadhabId madhab, {bool isManual = true}) async {
+    if (_madhab != madhab || _isManualMadhab != isManual) {
       _madhab = madhab;
-      await _cacheService.saveMadhab(madhab);
+      _isManualMadhab = isManual;
+      await _cacheService.saveMadhab(madhab, isManual: isManual);
 
       // Refresh prayer times with new madhab (using cached location)
       if (_latitude != null && _longitude != null) {
-        final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+        final today = DateFormat('yyyy-MM-dd', 'en_US').format(DateTime.now());
         await _refreshPrayerTimesOnly(_latitude!, _longitude!, today);
       }
+    }
+  }
+
+  /// Enable/disable the GPS-altitude horizon-dip correction and refetch.
+  Future<void> setElevationCorrection(bool enabled) async {
+    if (_elevationCorrection == enabled) return;
+    _elevationCorrection = enabled;
+    await _cacheService.saveElevationCorrection(enabled);
+    if (_latitude != null && _longitude != null) {
+      final today = DateFormat('yyyy-MM-dd', 'en_US').format(DateTime.now());
+      await _refreshPrayerTimesOnly(_latitude!, _longitude!, today);
     }
   }
 
@@ -897,10 +963,15 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     // Auto-resolve the calculation method from the chosen country (e.g. an
     // Algerian city → Algeria method with its calibrated offsets), unless the
     // user has explicitly picked a method. Mirrors the GPS path.
-    final newIso = isoCountryCode.isNotEmpty ? isoCountryCode : _isoCountryCode;
+    final newIso = isoCountryCode.isNotEmpty
+        ? isoCountryCode.toUpperCase()
+        : _isoCountryCode;
     final newMethod = (!_isManualMethod && isoCountryCode.isNotEmpty)
         ? PrayerMethodResolver.resolveFromCountry(isoCountryCode)
         : _method;
+    final newMadhab = (!_isManualMadhab && isoCountryCode.isNotEmpty)
+        ? PrayerMethodResolver.resolveMadhab(isoCountryCode)
+        : _madhab;
 
     final AlAdhanResponse response;
     try {
@@ -908,7 +979,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
         latitude: lat,
         longitude: lng,
         method: newMethod,
-        madhab: _madhab,
+        madhab: newMadhab,
         date: DateTime.now(),
         elevation: 0, // manual city: no GPS altitude → no horizon-dip correction
       );
@@ -932,9 +1003,14 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       _countryEn = countryEn.isNotEmpty ? countryEn : countryAr;
       _lastUpdatedAt = DateTime.now();
       _isoCountryCode = newIso;
+      await _cacheService.saveIsoCountry(newIso);
       if (newMethod != _method) {
         _method = newMethod;
         await _cacheService.saveMethod(_method, isManual: false);
+      }
+      if (newMadhab != _madhab) {
+        _madhab = newMadhab;
+        await _cacheService.saveMadhab(_madhab, isManual: false);
       }
 
       // Save to cache with manual source
@@ -1000,4 +1076,60 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       return true;
     }
   }
+}
+
+/// [computePrayerTimesByDate] on a background isolate (keeps the UI thread
+/// free). Top-level so the closure captures only sendable primitives.
+Future<Map<String, Map<String, dynamic>>> computePrayerTimesByDateInBackground({
+  required double lat,
+  required double lng,
+  required CalculationMethodId method,
+  required MadhabId madhab,
+  required double elevation,
+  required DateTime startDay,
+  required int days,
+}) =>
+    Isolate.run(() => computePrayerTimesByDate(
+          lat: lat,
+          lng: lng,
+          method: method,
+          madhab: madhab,
+          elevation: elevation,
+          startDay: startDay,
+          days: days,
+        ));
+
+/// Compute [days] days of prayer times starting at [startDay] (calendar
+/// date), keyed 'yyyy-MM-dd'. Each entry has display "HH:mm" strings plus
+/// absolute instants (FajrMs…, NextFajrMs). Top-level so it can run in a
+/// background isolate (it initializes its own timezone database).
+Future<Map<String, Map<String, dynamic>>> computePrayerTimesByDate({
+  required double lat,
+  required double lng,
+  required CalculationMethodId method,
+  required MadhabId madhab,
+  required double elevation,
+  required DateTime startDay,
+  required int days,
+}) async {
+  tz_data.initializeTimeZones();
+  final service = PrayerTimesApiService();
+  final dateFormat = DateFormat('yyyy-MM-dd', 'en_US');
+  final byDate = <String, Map<String, dynamic>>{};
+  for (int i = 0; i < days; i++) {
+    final date = DateTime(startDay.year, startDay.month, startDay.day + i);
+    final response = await service.fetchPrayerTimesByCoordinates(
+      latitude: lat,
+      longitude: lng,
+      method: method,
+      madhab: madhab,
+      date: date,
+      elevation: elevation,
+      verbose: false,
+    );
+    byDate[dateFormat.format(date)] = response.timings.toJsonMap()
+      ..remove('Imsak')
+      ..remove('Midnight');
+  }
+  return byDate;
 }
