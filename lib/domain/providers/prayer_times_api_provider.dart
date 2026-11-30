@@ -45,6 +45,8 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   MadhabId _madhab = MadhabId.shafi;
   bool _isManualMadhab = false;
   bool _elevationCorrection = false;
+  // User's Hijri day offset (affects Umm al-Qura's Ramadan Isha rule)
+  int _hijriOffset = 0;
 
   // Location (from cache)
   double? _latitude;
@@ -76,6 +78,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   PrayerTimesApiProvider._internal() {
     WidgetsBinding.instance.addObserver(this);
     _setupMidnightTimer();
+    HijriDateService.onOffsetChanged = onHijriOffsetChanged;
   }
 
   @override
@@ -239,6 +242,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     _madhab = await _cacheService.loadMadhab();
     _isManualMadhab = await _cacheService.loadIsManualMadhab();
     _elevationCorrection = await _cacheService.loadElevationCorrection();
+    _hijriOffset = await HijriDateService().getHijriOffset();
 
     // Check if setup was already done
     final setupDone = await _cacheService.isSetupDone();
@@ -376,6 +380,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     final method = _method;
     final madhab = _madhab;
     final elevation = _effectiveElevation;
+    final hijriOffset = _hijriOffset;
     final now = DateTime.now();
     // Start at YESTERDAY: after midnight, yesterday's Isha (which can fall
     // after midnight at high latitudes) and the grace window still need it.
@@ -389,6 +394,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
         elevation: elevation,
         startDay: startDay,
         days: _daysToCacheAhead + 1,
+        hijriOffsetDays: hijriOffset,
       );
       if (generation != _cacheGeneration) {
         debugPrint('[PrayerTimesApiProvider] Discarding stale multi-day cache');
@@ -424,6 +430,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
         madhab: _madhab,
         date: DateTime.now(),
         elevation: _effectiveElevation,
+        hijriOffsetDays: _hijriOffset,
       );
 
       _response = response;
@@ -618,6 +625,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
           madhab: _madhab,
           date: DateTime.now(),
           elevation: _effectiveElevation,
+          hijriOffsetDays: _hijriOffset,
         ),
         // 2. Qibla (from IslamicAPI - included in prayer times response but fetch separately for reliability)
         _qiblaApiService.fetchQiblaDirection(
@@ -640,7 +648,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       await _cacheService.saveAppState(
         latitude: position.latitude,
         longitude: position.longitude,
-        elevation: _effectiveElevation,
+        elevation: _elevation, // raw GPS altitude (used only if enabled)
         cityEn: _cityEn,
         cityAr: _cityAr,
         countryEn: _countryEn,
@@ -802,6 +810,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
           madhab: _madhab,
           date: DateTime.now(),
           elevation: _effectiveElevation,
+          hijriOffsetDays: _hijriOffset,
         ),
         // 2. Qibla
         _qiblaApiService.fetchQiblaDirection(
@@ -825,7 +834,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       _cacheService.saveAppState(
         latitude: position.latitude,
         longitude: position.longitude,
-        elevation: _effectiveElevation,
+        elevation: _elevation, // raw GPS altitude (used only if enabled)
         cityEn: _cityEn,
         cityAr: _cityAr,
         countryEn: _countryEn,
@@ -919,6 +928,18 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     }
   }
 
+  /// The user changed the Hijri day offset: re-apply it to Hijri-dependent
+  /// calculation rules (Umm al-Qura's Ramadan Isha) and refetch.
+  Future<void> onHijriOffsetChanged() async {
+    final offset = await HijriDateService().getHijriOffset();
+    if (offset == _hijriOffset) return;
+    _hijriOffset = offset;
+    if (_latitude != null && _longitude != null) {
+      final today = DateFormat('yyyy-MM-dd', 'en_US').format(DateTime.now());
+      await _refreshPrayerTimesOnly(_latitude!, _longitude!, today);
+    }
+  }
+
   /// Enable/disable the GPS-altitude horizon-dip correction and refetch.
   Future<void> setElevationCorrection(bool enabled) async {
     if (_elevationCorrection == enabled) return;
@@ -991,6 +1012,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
         madhab: newMadhab,
         date: DateTime.now(),
         elevation: 0, // manual city: no GPS altitude → no horizon-dip correction
+        hijriOffsetDays: _hijriOffset,
       );
     } catch (e) {
       debugPrint('[PrayerTimesApiProvider] setManualLocation calculation failed: $e');
@@ -1097,6 +1119,7 @@ Future<Map<String, Map<String, dynamic>>> computePrayerTimesByDateInBackground({
   required double elevation,
   required DateTime startDay,
   required int days,
+  int hijriOffsetDays = 0,
 }) =>
     Isolate.run(() => computePrayerTimesByDate(
           lat: lat,
@@ -1106,6 +1129,7 @@ Future<Map<String, Map<String, dynamic>>> computePrayerTimesByDateInBackground({
           elevation: elevation,
           startDay: startDay,
           days: days,
+          hijriOffsetDays: hijriOffsetDays,
         ));
 
 /// Compute [days] days of prayer times starting at [startDay] (calendar
@@ -1120,6 +1144,7 @@ Future<Map<String, Map<String, dynamic>>> computePrayerTimesByDate({
   required double elevation,
   required DateTime startDay,
   required int days,
+  int hijriOffsetDays = 0,
 }) async {
   tz_data.initializeTimeZones();
   final service = PrayerTimesApiService();
@@ -1135,6 +1160,7 @@ Future<Map<String, Map<String, dynamic>>> computePrayerTimesByDate({
       date: date,
       elevation: elevation,
       verbose: false,
+      hijriOffsetDays: hijriOffsetDays,
     );
     byDate[dateFormat.format(date)] = response.timings.toJsonMap()
       ..remove('Imsak')

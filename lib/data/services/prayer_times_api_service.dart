@@ -425,6 +425,7 @@ class PrayerTimesApiService {
     DateTime? date,
     double elevation = 0,
     bool verbose = true,
+    int hijriOffsetDays = 0,
   }) async {
     date ??= DateTime.now();
     // The calendar day being calculated. Everything is computed as absolute
@@ -450,8 +451,11 @@ class PrayerTimesApiService {
           'method=${method.nameEn} school=${madhab.nameEn}');
     }
 
+    // Hijri-dependent parameters (Umm al-Qura's Ramadan Isha) follow the
+    // user's Hijri day offset, like every Hijri date shown in the app.
     CalculationParameters paramsFor(DateTime d) {
-      final p = method.getParametersForDate(d);
+      final p = method.getParametersForDate(
+          DateTime(d.year, d.month, d.day + hijriOffsetDays, 12));
       p.madhab = madhab.adhanMadhab;
       return p;
     }

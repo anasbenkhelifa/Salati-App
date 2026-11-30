@@ -255,4 +255,24 @@ void main() {
       }
     });
   });
+
+  test('Umm al-Qura Ramadan Isha follows the Hijri offset', () async {
+    // 2026-02-18 ≈ 1 Ramadan 1447 (Umm al-Qura). The day before is still
+    // Sha'ban (Isha = Maghrib + 90) unless the user shifts Hijri by +1.
+    final eve = DateTime(2026, 2, 17);
+    int ishaGap(AlAdhanTimings t) =>
+        (t.ishaMs! - t.maghribMs!) ~/ Duration.millisecondsPerMinute;
+    final plain = await service.fetchPrayerTimesByCoordinates(
+      latitude: 21.42, longitude: 39.83,
+      method: CalculationMethodId.ummAlQura, madhab: MadhabId.shafi,
+      date: eve,
+    );
+    final shifted = await service.fetchPrayerTimesByCoordinates(
+      latitude: 21.42, longitude: 39.83,
+      method: CalculationMethodId.ummAlQura, madhab: MadhabId.shafi,
+      date: eve, hijriOffsetDays: 1,
+    );
+    expect(ishaGap(plain.timings), 90);
+    expect(ishaGap(shifted.timings), 120);
+  });
 }

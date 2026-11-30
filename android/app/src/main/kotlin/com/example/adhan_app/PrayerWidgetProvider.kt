@@ -102,6 +102,12 @@ class PrayerWidgetProvider : AppWidgetProvider() {
 
         val lang = prefs.getString("flutter.app_language", "ar") ?: "ar"
         val views = RemoteViews(context.packageName, R.layout.prayer_widget)
+        // Follow the APP language (not the phone's): Arabic mirrors the row
+        // so Fajr is on the right. Needs supportsRtl in the manifest.
+        views.setInt(
+            R.id.widget_root, "setLayoutDirection",
+            if (isArabic) android.view.View.LAYOUT_DIRECTION_RTL else android.view.View.LAYOUT_DIRECTION_LTR
+        )
 
         // Hijri date (top-right)
         views.setTextViewText(R.id.hijri_date, hijriDateString(context, isArabic))

@@ -121,14 +121,19 @@ class HijriDateService {
     }
   }
 
+  /// Called after the user changes the offset (the prayer-times provider
+  /// re-applies it to Hijri-dependent calculation rules).
+  static Future<void> Function()? onOffsetChanged;
+
   /// Save the user offset for Hijri date (in days)
   Future<void> setHijriOffset(int offsetDays) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setInt('hijri_offset', offsetDays);
-      
+
       // Auto-refresh the multi-day Android cache so live notification updates instantly
       await cacheUpcomingDays();
+      await onOffsetChanged?.call();
     } catch (e) {
       debugPrint('[HijriDateService] Error saving offset: $e');
     }
