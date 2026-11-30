@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show LicenseRegistry, LicenseEntryWithLineBreaks;
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'core/theme/app_theme.dart';
@@ -23,22 +26,49 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   tz_data.initializeTimeZones();
 
-  // Initialize Firebase First
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  // Fonts are bundled in assets/google_fonts — never hit the network (a
+  // failed fetch used to retry every frame offline and log fatal errors).
+  GoogleFonts.config.allowRuntimeFetching = false;
+  LicenseRegistry.addLicense(() async* {
+    for (final f in const ['tajawal', 'spacegrotesk', 'amiri']) {
+      final text = await rootBundle.loadString('assets/google_fonts/OFL-$f.txt');
+      yield LicenseEntryWithLineBreaks(const ['google_fonts'], text);
+    }
+  });
 
-  // Crashlytics: report all uncaught Flutter and platform errors
-  FlutterError.onError = FirebaseCrashlytics.instance.recordFlutterFatalError;
-  PlatformDispatcher.instance.onError = (error, stack) {
-    FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
-    return true;
-  };
+  // Firebase is optional for the app to work (prayer times, alarms and the
+  // UI are fully offline): a failure here must never stop the app starting.
+  var firebaseReady = false;
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    ).timeout(const Duration(seconds: 8));
+    firebaseReady = true;
+  } catch (e) {
+    debugPrint('[main] Firebase unavailable: $e');
+  }
 
-  // Log app open and set user properties for analytics segmentation
-  AnalyticsService.instance.logAppOpened();
-  AnalyticsService.instance.setUserProperties();
+  if (firebaseReady) {
+    // Crashlytics. These handlers only see errors that were CAUGHT by the
+    // framework/zone (the app keeps running), so they are non-fatal —
+    // recording them as fatal inflated the crash rate. Real crashes are
+    // captured by Crashlytics natively.
+    FlutterError.onError = (details) {
+      FlutterError.presentError(details);
+      FirebaseCrashlytics.instance.recordFlutterError(details);
+    };
+    PlatformDispatcher.instance.onError = (error, stack) {
+      FirebaseCrashlytics.instance.recordError(error, stack, fatal: false);
+      return true;
+    };
 
-  // Register the device for push notifications (FCM) — non-blocking.
-  PushNotificationService.instance.initialize();
+    // Log app open and set user properties for analytics segmentation
+    AnalyticsService.instance.logAppOpened();
+    AnalyticsService.instance.setUserProperties();
+
+    // Register the device for push notifications (FCM) — non-blocking.
+    PushNotificationService.instance.initialize();
+  }
 
   // Initialize date formatting and theme in parallel
   await Future.wait([

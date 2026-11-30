@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:adhan_app/domain/providers/live_notification_provider.dart';
 import 'package:adhan_app/data/services/notification_service.dart';
 import 'package:adhan_app/data/services/prayer_times_cache_service.dart';
@@ -60,10 +61,12 @@ class _NotificationManagerState extends State<NotificationManager>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _initialized) {
-      // Resume Dart-side timer and update language
+      // Refresh the native countdown and re-sync journal reminders (they are
+      // keyed by date, so a new day needs new ones)
       final isArabic = mounted ? AppLocaleProvider.of(context).isArabic : false;
       _notificationProvider.updateLanguage(isArabic);
       _notificationProvider.resumeTimer();
+      _notificationService.syncPrayedReminders();
     } else if (state == AppLifecycleState.paused && _initialized) {
       // Pause Dart-side timer — native service handles updates independently
       _notificationProvider.pauseTimer();
@@ -73,18 +76,30 @@ class _NotificationManagerState extends State<NotificationManager>
   Future<void> _initializeNotification() async {
     debugPrint('[NotificationManager] Starting initialization...');
 
-    // STEP 1: Initialize notification plugin ONLY (creates channels, no permission request)
-    await _notificationService.initializePluginOnly();
-    debugPrint('[NotificationManager] Notification service initialized');
+    // Every step is guarded: an exception in one (e.g. a permission request
+    // colliding with another dialog) must not skip first-time setup or the
+    // live notification / reminders that follow.
+    try {
+      // STEP 1: Initialize notification plugin ONLY (channels, no prompt)
+      await _notificationService.initializePluginOnly();
 
-    // STEP 2: Request BOTH permissions explicitly at startup
-    await _requestAllPermissions();
+      // STEP 2: Ask for notification permission — once. Re-asking on every
+      // launch nags users who declined, and Android blocks the dialog after
+      // two denials anyway (they can enable it in Settings / Controls).
+      PrayerTimesApiProvider.permissionFlowActive = true;
+      try {
+        await _requestNotificationPermissionOnce();
+      } finally {
+        PrayerTimesApiProvider.permissionFlowActive = false;
+      }
 
-    // STEP 3: Check if we have notification permission now
-    _hasPermission = await _notificationService.areNotificationsEnabled();
-    debugPrint(
-      '[NotificationManager] Notification permission: $_hasPermission',
-    );
+      // STEP 3: Current permission state
+      _hasPermission = await _notificationService.areNotificationsEnabled();
+      debugPrint('[NotificationManager] Notification permission: $_hasPermission');
+    } catch (e) {
+      PrayerTimesApiProvider.permissionFlowActive = false;
+      debugPrint('[NotificationManager] Notification permission flow failed: $e');
+    }
 
     // STEP 4: First run only — now that the notification permission flow
     // has settled, run location setup. Sequencing the two dialogs
@@ -109,15 +124,18 @@ class _NotificationManagerState extends State<NotificationManager>
     _refreshHijriCacheInBackground();
   }
 
-  /// Request notification permission at startup
-  /// NOTE: Location permission is handled by PrayerTimesApiProvider — not here.
-  Future<void> _requestAllPermissions() async {
-    // Request notification permission (Android 13+)
-    debugPrint('[NotificationManager] Requesting notification permission...');
-    final notifResult = await _notificationService.requestPermission();
-    debugPrint(
-      '[NotificationManager] Notification permission result: $notifResult',
-    );
+  static const String _askedNotificationPermissionKey =
+      'notification_permission_requested';
+
+  /// Request notification permission (Android 13+) only the first time.
+  /// NOTE: Location permission is handled by PrayerTimesApiProvider.
+  Future<void> _requestNotificationPermissionOnce() async {
+    if (await _notificationService.areNotificationsEnabled()) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_askedNotificationPermissionKey) ?? false) return;
+    await prefs.setBool(_askedNotificationPermissionKey, true);
+    final result = await _notificationService.requestPermission();
+    debugPrint('[NotificationManager] Notification permission result: $result');
   }
 
   /// Refresh Hijri cache from API - runs AFTER app is visible

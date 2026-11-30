@@ -29,7 +29,8 @@ object PrayerTimeNotifier {
     private const val TAG = "PrayerTimeNotifier"
     private const val CHANNEL_ALERT = "prayer_time_alert"   // high importance, heads-up
     private const val CHANNEL_QUIET = "prayer_time_quiet"   // default importance, no sound
-    private const val NOTIFICATION_ID_BASE = 4200
+    // 4300+id: clear of journal summaries (4201-4203) and push (4001)
+    private const val NOTIFICATION_ID_BASE = 4300
     private const val EXPIRE_MS = 30 * 60 * 1000L
 
     private val namesAr = arrayOf("الفجر", "الظهر", "العصر", "المغرب", "العشاء")

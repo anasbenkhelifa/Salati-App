@@ -129,6 +129,9 @@ flutter:
     - assets/images/
     - assets/icons/telegram.png
     - assets/icon_source/salati-icon-512.svg
+    # Bundled Google Fonts (exact files google_fonts would download; runtime
+    # fetching is disabled so first launch offline renders correctly)
+    - assets/google_fonts/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

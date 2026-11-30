@@ -1,5 +1,7 @@
 import 'package:firebase_remote_config/firebase_remote_config.dart';
+import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'apk_update_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 /// Result of an update check.
@@ -103,6 +105,13 @@ class UpdateService {
   /// Full update check: availability, forced gating, changelog.
   static Future<UpdateInfo> checkForUpdate() async {
     try {
+      // Store installs (Google Play) are updated by the store; offering an
+      // APK download there violates Play policy. Also remove any APK left
+      // over from a previous self-update.
+      unawaited(ApkUpdateService.cleanup());
+      if (!await ApkUpdateService.isSelfUpdateSupported()) {
+        return UpdateInfo.none;
+      }
       await ensureFetched();
       final rc = FirebaseRemoteConfig.instance;
 

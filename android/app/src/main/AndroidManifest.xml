@@ -24,8 +24,11 @@
     <!-- Direct per-app battery exemption dialog (reliable adhan on aggressive OEMs) -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- In-app self-update: hand the downloaded APK to the system installer -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- In-app self-update (direct/sideload builds only): hand the downloaded
+         APK to the system installer. Google Play builds replace this with an
+         inert placeholder (see installPackagesPermission in build.gradle.kts)
+         because Play forbids self-updating outside Play. -->
+    <uses-permission android:name="${installPackagesPermission}" />
     
     <application
         android:label="Salati"

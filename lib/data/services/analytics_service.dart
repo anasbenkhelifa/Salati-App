@@ -1,4 +1,5 @@
 import 'package:firebase_analytics/firebase_analytics.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,13 +10,22 @@ class AnalyticsService {
   static AnalyticsService get instance => _instance;
   AnalyticsService._internal();
 
-  final FirebaseAnalytics _analytics = FirebaseAnalytics.instance;
+  /// Null when Firebase isn't initialized (offline first start, init
+  /// failure) — analytics must never break app features.
+  FirebaseAnalytics? get _analytics {
+    if (Firebase.apps.isEmpty) return null;
+    try {
+      return FirebaseAnalytics.instance;
+    } catch (_) {
+      return null;
+    }
+  }
 
   // ── App Lifecycle ──────────────────────────────────────────────
 
   /// Log when the app is opened
   Future<void> logAppOpened() async {
-    await _analytics.logAppOpen();
+    await _analytics?.logAppOpen();
     debugPrint('[Analytics] app_open');
   }
 
@@ -29,11 +39,11 @@ class AnalyticsService {
       final maxVol = prefs.getBool('max_volume_override') ?? false;
       final preAdhan = prefs.getBool('pre_adhan_enabled') ?? true;
 
-      await _analytics.setUserProperty(name: 'theme', value: theme);
-      await _analytics.setUserProperty(name: 'language', value: lang);
-      await _analytics.setUserProperty(name: 'live_notif_mode', value: _liveNotifModeName(liveNotif));
-      await _analytics.setUserProperty(name: 'max_volume', value: maxVol.toString());
-      await _analytics.setUserProperty(name: 'pre_adhan', value: preAdhan.toString());
+      await _analytics?.setUserProperty(name: 'theme', value: theme);
+      await _analytics?.setUserProperty(name: 'language', value: lang);
+      await _analytics?.setUserProperty(name: 'live_notif_mode', value: _liveNotifModeName(liveNotif));
+      await _analytics?.setUserProperty(name: 'max_volume', value: maxVol.toString());
+      await _analytics?.setUserProperty(name: 'pre_adhan', value: preAdhan.toString());
       debugPrint('[Analytics] User properties set: theme=$theme, lang=$lang');
     } catch (e) {
       debugPrint('[Analytics] Error setting user properties: $e');
@@ -43,23 +53,23 @@ class AnalyticsService {
   // ── Theme ──────────────────────────────────────────────────────
 
   Future<void> logThemeChanged(String theme) async {
-    await _analytics.logEvent(name: 'theme_changed', parameters: {'theme': theme});
-    await _analytics.setUserProperty(name: 'theme', value: theme);
+    await _analytics?.logEvent(name: 'theme_changed', parameters: {'theme': theme});
+    await _analytics?.setUserProperty(name: 'theme', value: theme);
     debugPrint('[Analytics] theme_changed: $theme');
   }
 
   // ── Language ───────────────────────────────────────────────────
 
   Future<void> logLanguageChanged(String language) async {
-    await _analytics.logEvent(name: 'language_changed', parameters: {'language': language});
-    await _analytics.setUserProperty(name: 'language', value: language);
+    await _analytics?.logEvent(name: 'language_changed', parameters: {'language': language});
+    await _analytics?.setUserProperty(name: 'language', value: language);
     debugPrint('[Analytics] language_changed: $language');
   }
 
   // ── Page Views ─────────────────────────────────────────────────
 
   Future<void> logPageView(String pageName) async {
-    await _analytics.logEvent(name: 'page_view', parameters: {'page_name': pageName});
+    await _analytics?.logEvent(name: 'page_view', parameters: {'page_name': pageName});
     debugPrint('[Analytics] page_view: $pageName');
   }
 
@@ -67,32 +77,32 @@ class AnalyticsService {
 
   Future<void> logLiveNotifModeChanged(int mode) async {
     final modeName = _liveNotifModeName(mode);
-    await _analytics.logEvent(name: 'live_notif_mode_changed', parameters: {'mode': modeName});
-    await _analytics.setUserProperty(name: 'live_notif_mode', value: modeName);
+    await _analytics?.logEvent(name: 'live_notif_mode_changed', parameters: {'mode': modeName});
+    await _analytics?.setUserProperty(name: 'live_notif_mode', value: modeName);
     debugPrint('[Analytics] live_notif_mode_changed: $modeName');
   }
 
   Future<void> logMaxVolumeToggled(bool enabled) async {
-    await _analytics.logEvent(name: 'max_volume_toggled', parameters: {'enabled': enabled.toString()});
-    await _analytics.setUserProperty(name: 'max_volume', value: enabled.toString());
+    await _analytics?.logEvent(name: 'max_volume_toggled', parameters: {'enabled': enabled.toString()});
+    await _analytics?.setUserProperty(name: 'max_volume', value: enabled.toString());
     debugPrint('[Analytics] max_volume_toggled: $enabled');
   }
 
   Future<void> logPreAdhanToggled(bool enabled) async {
-    await _analytics.logEvent(name: 'pre_adhan_toggled', parameters: {'enabled': enabled.toString()});
-    await _analytics.setUserProperty(name: 'pre_adhan', value: enabled.toString());
+    await _analytics?.logEvent(name: 'pre_adhan_toggled', parameters: {'enabled': enabled.toString()});
+    await _analytics?.setUserProperty(name: 'pre_adhan', value: enabled.toString());
     debugPrint('[Analytics] pre_adhan_toggled: $enabled');
   }
 
   Future<void> logCompassHapticsToggled(bool enabled) async {
-    await _analytics.logEvent(name: 'compass_haptics_toggled', parameters: {'enabled': enabled.toString()});
+    await _analytics?.logEvent(name: 'compass_haptics_toggled', parameters: {'enabled': enabled.toString()});
     debugPrint('[Analytics] compass_haptics_toggled: $enabled');
   }
 
   // ── Alert Mode (per prayer) ────────────────────────────────────
 
   Future<void> logAlertModeChanged(String prayer, String mode) async {
-    await _analytics.logEvent(name: 'alert_mode_changed', parameters: {
+    await _analytics?.logEvent(name: 'alert_mode_changed', parameters: {
       'prayer': prayer,
       'mode': mode,
     });
@@ -102,7 +112,7 @@ class AnalyticsService {
   // ── Location ───────────────────────────────────────────────────
 
   Future<void> logLocationSet(String city, String country) async {
-    await _analytics.logEvent(name: 'location_set', parameters: {
+    await _analytics?.logEvent(name: 'location_set', parameters: {
       'city': city,
       'country': country,
     });
@@ -112,7 +122,7 @@ class AnalyticsService {
   // ── Calculation Method ─────────────────────────────────────────
 
   Future<void> logCalculationMethodChanged(String method) async {
-    await _analytics.logEvent(name: 'calculation_method_changed', parameters: {'method': method});
+    await _analytics?.logEvent(name: 'calculation_method_changed', parameters: {'method': method});
     debugPrint('[Analytics] calculation_method_changed: $method');
   }
 

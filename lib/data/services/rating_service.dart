@@ -12,8 +12,10 @@ class RatingService {
 
   RatingService._internal();
 
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  final FirebaseAnalytics _analytics = FirebaseAnalytics.instance;
+  // Resolved lazily: constructing this service must not throw when Firebase
+  // failed to initialize (the submit call reports the failure instead).
+  FirebaseFirestore get _firestore => FirebaseFirestore.instance;
+  FirebaseAnalytics get _analytics => FirebaseAnalytics.instance;
 
   /// Submits the rating and comment to Cloud Firestore and logs to Analytics.
   Future<void> submitRating({

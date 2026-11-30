@@ -24,7 +24,8 @@ class PreAdhanReceiver : BroadcastReceiver() {
         const val EXTRA_MINUTES_UNTIL = "minutes_until"
         const val EXTRA_PRAYER_EPOCH = "prayer_epoch"
         const val CHANNEL_ID = "pre_adhan_channel"
-        const val NOTIFICATION_ID_BASE = 3000
+        // 3100+id: must not collide with the Kahf reminder (3001)
+        const val NOTIFICATION_ID_BASE = 3100
     }
     
     override fun onReceive(context: Context, intent: Intent) {

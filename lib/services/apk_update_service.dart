@@ -31,24 +31,67 @@ class ApkUpdateService {
     }
   }
 
+  /// Package that installed this app (e.g. "com.android.vending" for Google
+  /// Play), or null for adb/file-manager installs.
+  static Future<String?> installerPackage() async {
+    try {
+      return await _channel.invokeMethod<String>('installerPackage');
+    } catch (e) {
+      debugPrint('[ApkUpdateService] installerPackage failed: $e');
+      return null;
+    }
+  }
+
+  /// Whether in-app APK self-update may be offered: never for store installs
+  /// (Google Play forbids apps updating themselves outside Play — Play
+  /// delivers the update) and only when the build declares
+  /// REQUEST_INSTALL_PACKAGES (Play builds don't).
+  static Future<bool> isSelfUpdateSupported() async {
+    try {
+      return await _channel.invokeMethod<bool>('isSelfUpdateSupported') ?? false;
+    } catch (e) {
+      debugPrint('[ApkUpdateService] isSelfUpdateSupported failed: $e');
+      return false;
+    }
+  }
+
+  static Future<File> _apkFile() async {
+    final dir = await getApplicationSupportDirectory();
+    final updatesDir = Directory('${dir.path}/updates');
+    if (!updatesDir.existsSync()) updatesDir.createSync(recursive: true);
+    return File('${updatesDir.path}/salati_update.apk');
+  }
+
+  /// Delete a previously downloaded APK (after install, or a stale one).
+  static Future<void> cleanup() async {
+    try {
+      final f = await _apkFile();
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {}
+  }
+
   /// Streams the APK to app storage, reporting progress 0..1.
-  /// Returns the file path, or null on failure.
+  /// Returns the file path, or null on failure. HTTPS only; fails (instead
+  /// of hanging forever behind a forced-update dialog) when the server stalls,
+  /// and rejects truncated downloads.
   static Future<String?> downloadApk(
     String url,
     void Function(double progress) onProgress,
   ) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https') {
+      debugPrint('[ApkUpdateService] Refusing non-HTTPS update URL');
+      return null;
+    }
     final client = http.Client();
     IOSink? sink;
     try {
-      final dir = await getApplicationSupportDirectory();
-      final updatesDir = Directory('${dir.path}/updates');
-      if (!updatesDir.existsSync()) {
-        updatesDir.createSync(recursive: true);
-      }
-      final file = File('${updatesDir.path}/salati_update.apk');
+      final file = await _apkFile();
       if (file.existsSync()) file.deleteSync();
 
-      final response = await client.send(http.Request('GET', Uri.parse(url)));
+      final response = await client
+          .send(http.Request('GET', uri))
+          .timeout(const Duration(seconds: 20));
       if (response.statusCode != 200) {
         debugPrint('[ApkUpdateService] HTTP ${response.statusCode}');
         return null;
@@ -57,7 +100,8 @@ class ApkUpdateService {
       final total = response.contentLength ?? 0;
       var received = 0;
       sink = file.openWrite();
-      await for (final chunk in response.stream) {
+      // Abort if no data arrives for 30 s
+      await for (final chunk in response.stream.timeout(const Duration(seconds: 30))) {
         sink.add(chunk);
         received += chunk.length;
         if (total > 0) onProgress(received / total);
@@ -66,13 +110,19 @@ class ApkUpdateService {
       await sink.close();
       sink = null;
 
-      debugPrint('[ApkUpdateService] Downloaded ${file.lengthSync()} bytes');
+      if (total > 0 && received != total) {
+        debugPrint('[ApkUpdateService] Truncated download: $received/$total');
+        await cleanup();
+        return null;
+      }
+      debugPrint('[ApkUpdateService] Downloaded $received bytes');
       return file.path;
     } catch (e) {
       debugPrint('[ApkUpdateService] Download failed: $e');
       try {
         await sink?.close();
       } catch (_) {}
+      await cleanup();
       return null;
     } finally {
       client.close();
@@ -83,17 +133,17 @@ class ApkUpdateService {
   /// Config). Returns true when [expectedHex] is empty (check not configured)
   /// or matches. A mismatch means a corrupted or tampered download — never
   /// install it. Android's installer also rejects an APK not signed with the
-  /// app's key, so this is fail-fast defense-in-depth.
+  /// app's key, so this is fail-fast defense-in-depth. Streams the file
+  /// (APKs are tens of MB).
   static Future<bool> verifySha256(String path, String expectedHex) async {
     final expected = expectedHex.trim().toLowerCase();
     if (expected.isEmpty) return true;
     try {
-      final bytes = await File(path).readAsBytes();
-      final actual = sha256.convert(bytes).toString();
-      final ok = actual == expected;
+      final digest = await sha256.bind(File(path).openRead()).first;
+      final ok = digest.toString() == expected;
       if (!ok) {
-        debugPrint('[ApkUpdateService] SHA-256 mismatch: '
-            'expected $expected got $actual');
+        debugPrint('[ApkUpdateService] SHA-256 mismatch: expected $expected got $digest');
+        await cleanup();
       }
       return ok;
     } catch (e) {

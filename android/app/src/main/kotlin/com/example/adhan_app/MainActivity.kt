@@ -71,6 +71,17 @@ class MainActivity : FlutterActivity() {
         // In-app self-update channel
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATER_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
+                "installerPackage" -> result.success(installerPackage())
+                "isSelfUpdateSupported" -> {
+                    // Never for store installs (Play forbids self-updating;
+                    // the store delivers updates) and only when this build
+                    // declares REQUEST_INSTALL_PACKAGES (Play builds don't).
+                    val installer = installerPackage()
+                    val fromStore = installer in setOf(
+                        "com.android.vending", "com.google.android.feedback"
+                    )
+                    result.success(!fromStore && declaresPermission(android.Manifest.permission.REQUEST_INSTALL_PACKAGES))
+                }
                 "canRequestPackageInstalls" -> {
                     result.success(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
@@ -202,6 +213,34 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun installerPackage(): String? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            packageManager.getInstallSourceInfo(packageName).installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getInstallerPackageName(packageName)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun declaresPermission(permission: String): Boolean = try {
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            packageManager.getPackageInfo(
+                packageName,
+                android.content.pm.PackageManager.PackageInfoFlags.of(
+                    android.content.pm.PackageManager.GET_PERMISSIONS.toLong()
+                )
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.GET_PERMISSIONS)
+        }
+        info.requestedPermissions?.contains(permission) == true
+    } catch (e: Exception) {
+        false
     }
 
     /** Stop the countdown without (re)creating the service just to stop it. */

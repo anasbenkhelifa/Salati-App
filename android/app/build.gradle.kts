@@ -45,6 +45,17 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // Google Play builds must not request REQUEST_INSTALL_PACKAGES nor
+        // self-update (Device & Network Abuse policy). Build for Play with
+        //   SALATI_STORE=play flutter build appbundle ...
+        // (or -Pstore=play). Other builds keep the in-app APK updater.
+        val playStoreBuild =
+            (System.getenv("SALATI_STORE") ?: project.findProperty("store")?.toString() ?: "")
+                .equals("play", ignoreCase = true)
+        manifestPlaceholders["installPackagesPermission"] =
+            if (playStoreBuild) "${applicationId}.permission.SELF_UPDATE_DISABLED"
+            else "android.permission.REQUEST_INSTALL_PACKAGES"
     }
 
     signingConfigs {

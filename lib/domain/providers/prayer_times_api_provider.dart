@@ -263,15 +263,25 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       );
       _state = PrayerDataState.loading;
       notifyListeners();
-      Timer(const Duration(seconds: 10), () {
-        if (_state == PrayerDataState.loading && _response == null) {
-          debugPrint(
-            '[PrayerTimesApiProvider] Fallback: starting first-time setup',
-          );
-          unawaited(_firstTimeSetup());
-        }
-      });
+      _scheduleSetupFallback();
     }
+  }
+
+  /// True while NotificationManager shows the notification-permission
+  /// dialog; the setup fallback waits for it so the location dialog can't
+  /// collide with it (which used up the one allowed location request).
+  static bool permissionFlowActive = false;
+
+  void _scheduleSetupFallback() {
+    Timer(const Duration(seconds: 10), () {
+      if (_state != PrayerDataState.loading || _response != null) return;
+      if (permissionFlowActive || _setupInProgress) {
+        _scheduleSetupFallback(); // dialog still open: check again later
+        return;
+      }
+      debugPrint('[PrayerTimesApiProvider] Fallback: starting first-time setup');
+      unawaited(_firstTimeSetup());
+    });
   }
 
   /// Run first-time setup if it hasn't completed yet. Called by
@@ -289,10 +299,12 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
 
     final cached = await _cacheService.loadAppState();
     if (cached == null) {
-      // Cache corrupted, need first-time setup
+      // Cache damaged (e.g. partial backup restore): redo setup, but never
+      // await it here — main() awaits initialize(), and setup can wait on
+      // the location permission dialog + GPS (black screen / ANR).
       _state = PrayerDataState.loading;
       notifyListeners();
-      await _firstTimeSetup();
+      unawaited(_firstTimeSetup());
       return;
     }
 

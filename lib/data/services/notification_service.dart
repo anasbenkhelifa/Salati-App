@@ -368,7 +368,18 @@ class NotificationService {
 
   // ───────────────────── Prayer journal reminders & summaries ──────────────
 
-  static const int _prayedReminderBaseId = 4100; // +0..4 today, +10..14 tmrw
+  // 4100 + slot*10 + prayer, slot = day number parity. Consecutive days
+  // always get different slots, and the slot is derived from the DATE (not
+  // "today/tomorrow" at sync time), so cancelling still targets the right
+  // reminder after midnight without a resync.
+  static const int _prayedReminderBaseId = 4100;
+
+  static int _prayedReminderId(DateTime day, int index) {
+    final dayNumber =
+        DateTime.utc(day.year, day.month, day.day).millisecondsSinceEpoch ~/
+            Duration.millisecondsPerDay;
+    return _prayedReminderBaseId + (dayNumber % 2) * 10 + index;
+  }
   static const int _weeklySummaryId = 4201;
   static const int _monthlySummaryId = 4202;
   static const int _yearlySummaryId = 4203;
@@ -400,7 +411,7 @@ class NotificationService {
 
   /// Cancel the "did you pray X?" reminder for today's prayer [index].
   Future<void> cancelPrayedReminder(int index) async {
-    await _notifications.cancel(_prayedReminderBaseId + index);
+    await _notifications.cancel(_prayedReminderId(DateTime.now(), index));
   }
 
   /// (Re)schedule the journal notifications:
@@ -493,7 +504,7 @@ class NotificationService {
             }
 
             await _zonedScheduleSafe(
-              _prayedReminderBaseId + dayOffset * 10 + i,
+              _prayedReminderId(day, i),
               title,
               body,
               fireAt,
