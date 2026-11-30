@@ -33,6 +33,7 @@
     <application
         android:label="Salati"
         android:supportsRtl="true"
+        android:enableOnBackInvokedCallback="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="true"
