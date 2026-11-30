@@ -327,6 +327,80 @@ class AppTheme {
   static Color get iconSecondary =>
       isLightMode ? lightTextSecondary : Colors.white.withValues(alpha: 0.5);
 
+  // ========== SEMANTIC COLORS (theme-aware, text-safe ≥4.5:1) ==========
+  // Light theme uses deeper shades so text on white/ivory cards stays
+  // readable; dark themes keep the softer tones that read well on navy.
+
+  /// Positive state: grace window after a prayer, success toasts.
+  static Color get currentSuccess =>
+      isLightMode ? const Color(0xFF2E7D32) : const Color(0xFF66BB6A);
+
+  /// Urgent state: last minutes before a prayer, destructive actions.
+  static Color get currentDanger =>
+      isLightMode ? const Color(0xFFC62828) : const Color(0xFFEF9A9A);
+
+  /// Caution: offline banner, "no compass" warning, recoverable errors.
+  static Color get currentCaution =>
+      isLightMode ? const Color(0xFF9A4A00) : const Color(0xFFFFB74D);
+
+  /// Muted helper text (hints, footers) that must still be readable.
+  static Color get currentTextMuted => isLightMode
+      ? lightTextSecondary
+      : currentTextSecondary.withValues(alpha: 0.75);
+
+  /// Qur'an verse accent (green).
+  static Color get currentQuranGreen =>
+      isLightMode ? const Color(0xFF2E7D32) : const Color(0xFF5DBB63);
+
+  /// Sunrise icon tint (non-text, ≥3:1).
+  static Color get currentSunrise =>
+      isLightMode ? const Color(0xFFC25E00) : const Color(0xFFFFB74D);
+
+  /// Compass "north" marker and pointer.
+  static Color get currentCompassNorth =>
+      isLightMode ? const Color(0xFFC62828) : const Color(0xFFFF5252);
+
+  /// Eid banner tint.
+  static Color get currentEidColor =>
+      isLightMode ? const Color(0xFFB7791F) : Colors.amber;
+
+  /// Ramadan banner / Suhoor-Iftar chip tint.
+  static Color get currentRamadanColor =>
+      isLightMode ? const Color(0xFF7B1FA2) : const Color(0xFFBA68C8);
+
+  /// Other Islamic events banner tint.
+  static Color get currentEventColor =>
+      isLightMode ? const Color(0xFF00796B) : const Color(0xFF4DB6AC);
+
+  /// Solid surface for floating toasts and dialogs.
+  static Color get currentElevatedSurface =>
+      isLightMode ? Colors.white : currentSurface;
+
+  /// Opaque background for modal sheets (follows every theme).
+  static Color get currentSheetBackground {
+    if (isLightMode) return Colors.white;
+    if (isIslamicMode) return islamicPrimaryNavy;
+    if (isIslamicGreenMode) return islamicGreenPrimary;
+    if (isIslamicSpecialMode) return islamicSpecialPrimary;
+    return const Color(0xFF1B263B);
+  }
+
+  /// Switch thumb/track when off.
+  static Color get currentSwitchOffThumb => isLightMode
+      ? const Color(0xFF9E9E9E)
+      : Colors.white.withValues(alpha: 0.6);
+  static Color get currentSwitchOffTrack => isLightMode
+      ? const Color(0xFFE0E0E0)
+      : Colors.white.withValues(alpha: 0.2);
+
+  /// Muted (disabled/silent) icon and its fill.
+  static Color get currentMutedIcon => isLightMode
+      ? const Color(0xFF757575)
+      : Colors.white.withValues(alpha: 0.4);
+  static Color get currentMutedFill => isLightMode
+      ? const Color(0xFFEEEEEE)
+      : Colors.white.withValues(alpha: 0.05);
+
   // Glass card decoration - theme aware
   static BoxDecoration glassDecoration({
     double? opacity,

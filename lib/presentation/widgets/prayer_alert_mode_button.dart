@@ -145,9 +145,7 @@ class _PrayerAlertModeButtonState extends State<PrayerAlertModeButton>
         return AppTheme.currentActiveGlow.withValues(alpha: 0.8);
       case AlertMode.silent:
         // Use gray that's visible in both light and dark modes
-        return AppTheme.isLightMode
-            ? Colors.grey.shade500
-            : Colors.white.withValues(alpha: 0.4);
+        return AppTheme.currentMutedIcon;
     }
   }
 
@@ -159,9 +157,7 @@ class _PrayerAlertModeButtonState extends State<PrayerAlertModeButton>
         return AppTheme.currentActiveGlow.withValues(alpha: 0.10);
       case AlertMode.silent:
         // Use gray background visible in both light and dark modes
-        return AppTheme.isLightMode
-            ? Colors.grey.shade200
-            : Colors.white.withValues(alpha: 0.05);
+        return AppTheme.currentMutedFill;
     }
   }
 

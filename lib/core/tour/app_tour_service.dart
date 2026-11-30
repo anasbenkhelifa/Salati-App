@@ -430,6 +430,32 @@ class AppTourService {
     autoClose?.cancel();
   }
 
+  /// The last step's tooltip card, or (with [welcome]) the welcome card —
+  /// for layout tests.
+  @visibleForTesting
+  static Widget debugTourCard(String lang, {bool welcome = false}) {
+    if (welcome) {
+      return _OverlayCard(
+        lang: lang,
+        icon: Icons.mosque,
+        title: tLang(lang, 'tourWelcomeTitle'),
+        message: tLang(lang, 'tourWelcomeBody'),
+        primaryLabel: tLang(lang, 'tourStart'),
+        secondaryLabel: tLang(lang, 'skipTour'),
+        onPrimary: () {},
+        onSecondary: () {},
+      );
+    }
+    return _buildTooltipCard(
+      stepIndex: _totalSteps - 1,
+      icon: Icons.translate,
+      title: tLang(lang, 'tourLanguageTitle'),
+      description: tLang(lang, 'tourLanguageBody'),
+      lang: lang,
+      onNext: () {},
+    );
+  }
+
   /// Show a single coach mark step and wait for the user to advance.
   static Future<void> _showSingleStep(
     BuildContext context, {
@@ -528,7 +554,11 @@ class AppTourService {
         ? tLang(lang, 'tourFinish')
         : tLang(lang, 'tourNext');
 
-    return Directionality(
+    // Tour cards float over a spotlight with fixed room: cap the text
+    // scale so they stay on screen at Android's largest font sizes
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.4,
+      child: Directionality(
       textDirection: lang == 'ar' ? TextDirection.rtl : TextDirection.ltr,
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: 1),
@@ -618,9 +648,19 @@ class AppTourService {
                     ),
                     const SizedBox(height: 16),
                     // Footer: progress dots + Next button
+                    // (dots shrink and the label wraps before anything can
+                    // overflow on 320dp screens or with large fonts)
                     Row(
                       children: [
-                        ...List.generate(_totalSteps, (i) {
+                        Expanded(
+                          child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: List.generate(_totalSteps, (i) {
                           final active = i == stepIndex;
                           return AnimatedContainer(
                             duration: AppMotion.fast,
@@ -636,8 +676,14 @@ class AppTourService {
                             ),
                           );
                         }),
-                        const Spacer(),
-                        GestureDetector(
+                            ),
+                          ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 170),
+                          child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () {
                             HapticFeedback.selectionClick();
@@ -656,7 +702,8 @@ class AppTourService {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(
+                                Flexible(
+                                  child: Text(
                                   nextLabel,
                                   style: TextStyle(
                                     color: onGradient,
@@ -664,6 +711,7 @@ class AppTourService {
                                     fontWeight: FontWeight.w700,
                                     decoration: TextDecoration.none,
                                   ),
+                                ),
                                 ),
                                 const SizedBox(width: 5),
                                 // Auto-mirrors in RTL (matchTextDirection)
@@ -676,6 +724,7 @@ class AppTourService {
                             ),
                           ),
                         ),
+                        ),
                       ],
                     ),
                   ],
@@ -685,6 +734,7 @@ class AppTourService {
           ),
         ),
       ),
+    )
     );
   }
 }
@@ -719,11 +769,17 @@ class _OverlayCard extends StatelessWidget {
     final gradient = AppTheme.currentAccentGradient;
     final onGradient = AppTheme.currentOnAccentGradient;
 
-    return Directionality(
+    // Tour cards float over a spotlight with fixed room: cap the text
+    // scale so they stay on screen at Android's largest font sizes
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.4,
+      child: Directionality(
       textDirection: lang == 'ar' ? TextDirection.rtl : TextDirection.ltr,
       child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 36),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 24),
+          child: Padding(
+          padding: EdgeInsets.zero,
           child: ClipRRect(
             borderRadius: BorderRadius.circular(28),
             child: BackdropFilter(
@@ -835,6 +891,8 @@ class _OverlayCard extends StatelessWidget {
           ),
         ),
       ),
+      ),
+    ),
     );
   }
 }

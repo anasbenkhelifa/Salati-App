@@ -139,24 +139,43 @@ class _AppShellState extends State<AppShell> {
       Future.delayed(const Duration(milliseconds: 1500), () {
         if (mounted) {
           AppTourService.showTourIfFirstTime(context, _pageController).then((_) async {
-            // After the tour: one-time battery exemption prompt (reliable adhan)
-            await _checkBatteryExemptionPrompt();
-
-            // Then the rating prompt
-            await _checkRatingPrompt();
-
-            // After tour/rating - check for update (forced gate + changelog)
-            final update = await UpdateService.checkForUpdate();
-            if (mounted && update.available) {
-              await showUpdateDialog(
-                context,
-                forced: update.forced,
-                changelog: update.changelog,
-              );
-            }
+            await _runPostTourPrompts();
           });
         }
       });
+    }
+  }
+
+  /// After the tour, at most ONE of these per launch, strictly one after
+  /// another (each is awaited, so dialogs never stack):
+  ///  1. one-time battery exemption prompt (reliable adhan),
+  ///  2. a FORCED update gate, which takes priority over everything else,
+  ///  3. otherwise the rating prompt when it's due,
+  ///  4. otherwise an optional update.
+  Future<void> _runPostTourPrompts() async {
+    await _checkBatteryExemptionPrompt();
+    if (!mounted) return;
+
+    final update = await UpdateService.checkForUpdate();
+    if (!mounted) return;
+    if (update.available && update.forced) {
+      await showUpdateDialog(
+        context,
+        forced: true,
+        changelog: update.changelog,
+      );
+      return;
+    }
+
+    final ratingShown = await _checkRatingPrompt();
+    if (ratingShown || !mounted) return;
+
+    if (update.available) {
+      await showUpdateDialog(
+        context,
+        forced: false,
+        changelog: update.changelog,
+      );
     }
   }
 
@@ -176,6 +195,7 @@ class _AppShellState extends State<AppShell> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         backgroundColor: AppTheme.currentSurface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: Row(
@@ -241,32 +261,37 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  /// Show a rating prompt on the 3rd app open, and every 7 opens after that
-  Future<void> _checkRatingPrompt() async {
-    if (!mounted) return;
+  /// Show a rating prompt on the 3rd app open, and every 7 opens after that.
+  /// Returns whether it was shown; completes only once the dialog (and the
+  /// rating sheet it may open) is closed.
+  Future<bool> _checkRatingPrompt() async {
+    if (!mounted) return false;
     final prefs = await SharedPreferences.getInstance();
-    
+
     // Check if the user has already successfully submitted a rating
     final hasRatedApp = prefs.getBool('has_rated_app') ?? false;
-    if (hasRatedApp) return;
+    if (hasRatedApp) return false;
 
     final openCount = (prefs.getInt('app_open_count') ?? 0) + 1;
     await prefs.setInt('app_open_count', openCount);
 
     // Show prompt on 3rd open, or every 7 opens after that (e.g. 10, 17, 24)
     if (openCount == 3 || (openCount > 3 && (openCount - 3) % 7 == 0)) {
-      if (!mounted) return;
+      if (!mounted) return false;
       // Wait a moment for the app to feel settled
       await Future.delayed(const Duration(seconds: 2));
-      if (!mounted) return;
-      _showRatingPromptDialog();
+      if (!mounted) return false;
+      await _showRatingPromptDialog();
+      return true;
     }
+    return false;
   }
 
-  void _showRatingPromptDialog() {
-    showDialog(
+  Future<void> _showRatingPromptDialog() async {
+    final rate = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         backgroundColor: AppTheme.currentSurface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: Text(
@@ -282,17 +307,14 @@ class _AppShellState extends State<AppShell> {
         actionsAlignment: MainAxisAlignment.center,
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(ctx, false),
             child: Text(
               t(context, 'maybeLater'),
               style: TextStyle(color: AppTheme.currentTextSecondary),
             ),
           ),
           ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              RateAppSheet.show(context);
-            },
+            onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.currentActiveGlow,
               foregroundColor: AppTheme.currentOnAccent,
@@ -307,6 +329,7 @@ class _AppShellState extends State<AppShell> {
         ],
       ),
     );
+    if (rate == true && mounted) await RateAppSheet.show(context);
   }
 
   /// Animate to page when bottom nav is tapped
@@ -360,7 +383,13 @@ class _AppShellState extends State<AppShell> {
       child: ValueListenableBuilder<bool>(
         valueListenable: AppTourService.running,
         builder: (context, tourRunning, _) => PopScope(
-          canPop: !tourRunning,
+          // System back (incl. predictive back): from any other tab go to
+          // Home first; only Home lets the app close. Disabled in the tour.
+          canPop: !tourRunning && _currentIndex == 1,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop || tourRunning) return;
+            if (_currentIndex != 1) _onNavTapped(1);
+          },
           child: Scaffold(
             // The keyboard must not resize the shell: that would re-bake the
             // living background and squash every page. Sheets with text

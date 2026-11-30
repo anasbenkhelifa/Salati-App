@@ -5,9 +5,39 @@ import '../../core/theme/app_theme.dart';
 import '../../core/localization/strings.dart';
 import '../../core/localization/western_digits.dart';
 import '../../data/services/rating_service.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class RateAppSheet extends StatefulWidget {
   const RateAppSheet({super.key});
+
+  /// Play Store listing (app opens first, browser as fallback).
+  static final Uri playStoreAppUri =
+      Uri.parse('market://details?id=app.salati.prayer');
+  static final Uri playStoreWebUri = Uri.parse(
+    'https://play.google.com/store/apps/details?id=app.salati.prayer',
+  );
+
+  /// Opens the store listing; returns whether anything could be opened.
+  static Future<bool> openPlayStore() async {
+    try {
+      if (await launchUrl(
+        playStoreAppUri,
+        mode: LaunchMode.externalApplication,
+      )) {
+        return true;
+      }
+    } catch (_) {
+      // No Play Store app: fall through to the web listing
+    }
+    try {
+      return await launchUrl(
+        playStoreWebUri,
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// Present the rating sheet.
   static Future<void> show(BuildContext context) {
@@ -103,7 +133,9 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
       debugPrint('[RateAppSheet] Background save failed: $e');
     });
 
-    // Wait 2 seconds before auto-closing
+    // Happy raters (4–5★) are invited to the Play Store too, so the sheet
+    // stays open for them; others see the thanks and the sheet closes.
+    if (_selectedStars >= 4) return;
     await Future.delayed(const Duration(seconds: 2));
 
     if (mounted) {
@@ -253,7 +285,7 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
                                 decoration: InputDecoration(
                                   hintText: t(context, 'rateCommentHint'),
                                   hintStyle: TextStyle(
-                                    color: AppTheme.currentTextSecondary.withValues(alpha: 0.5),
+                                    color: AppTheme.currentTextMuted,
                                     fontSize: 14,
                                   ),
                                   border: InputBorder.none,
@@ -274,15 +306,15 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
                             Align(
                               alignment: AlignmentDirectional.centerEnd,
                               child: Padding(
-                                padding: const EdgeInsets.only(top: 8.0, right: 4.0, left: 4.0),
+                                padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
                                 child: Text(
                                   westernDigits(
                                     '${_commentController.text.length} / 300',
                                   ),
                                   style: TextStyle(
                                     color: _commentController.text.length >= 300
-                                        ? Colors.redAccent
-                                        : AppTheme.currentTextSecondary.withValues(alpha: 0.5),
+                                        ? AppTheme.currentDanger
+                                        : AppTheme.currentTextMuted,
                                     fontSize: 12,
                                   ),
                                 ),
@@ -397,26 +429,65 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 24),
       decoration: BoxDecoration(
-        color: Colors.green.withValues(alpha: 0.1),
+        color: AppTheme.currentSuccess.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.green.withValues(alpha: 0.3)),
+        border: Border.all(
+          color: AppTheme.currentSuccess.withValues(alpha: 0.3),
+        ),
       ),
       child: Column(
         children: [
-          const Icon(
+          Icon(
             Icons.check_circle_rounded,
-            color: Colors.green,
+            color: AppTheme.currentSuccess,
             size: 48,
           ),
           const SizedBox(height: 12),
           Text(
-            t(context, 'thanksForFeedback'),
-            style: const TextStyle(
-              color: Colors.green,
+            t(context, _selectedStars >= 4
+                ? 'rateOnPlayStoreBody'
+                : 'thanksForFeedback'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppTheme.currentSuccess,
               fontSize: 16,
               fontWeight: FontWeight.bold,
             ),
           ),
+          if (_selectedStars >= 4) ...[
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () async {
+                    HapticFeedback.selectionClick();
+                    await RateAppSheet.openPlayStore();
+                    if (mounted) Navigator.of(context).pop();
+                  },
+                  icon: const Icon(Icons.star_rounded),
+                  label: Text(t(context, 'rateOnPlayStore')),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.currentActiveGlow,
+                    foregroundColor: AppTheme.currentOnAccent,
+                    minimumSize: const Size.fromHeight(48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              style: TextButton.styleFrom(minimumSize: const Size(88, 48)),
+              child: Text(
+                t(context, 'close'),
+                style: TextStyle(color: AppTheme.currentTextSecondary),
+              ),
+            ),
+          ],
         ],
       ),
     );

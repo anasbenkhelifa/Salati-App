@@ -35,6 +35,10 @@ class _PressableScaleState extends State<PressableScale> {
 
   @override
   Widget build(BuildContext context) {
+    // Not interactive: no press-down effect, no haptic, no button role
+    if (widget.onTap == null && widget.onLongPress == null) {
+      return widget.child;
+    }
     // Announced as a button by screen readers (its text is the label)
     return Semantics(
       button: widget.onTap != null,

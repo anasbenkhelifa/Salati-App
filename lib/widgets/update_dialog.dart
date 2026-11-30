@@ -194,8 +194,11 @@ class _UpdateDialogState extends State<_UpdateDialog>
     // Forced update: block dismissal (no Later, swallow back button)
     final showLater = !widget.forced && _phase != _Phase.downloading;
 
+    // Forced update: never dismissible. Optional update: not dismissible
+    // while the APK downloads (back and barrier taps both go through
+    // PopScope), so the download can't be orphaned mid-way.
     return PopScope(
-      canPop: !widget.forced,
+      canPop: !widget.forced && _phase != _Phase.downloading,
       child: AlertDialog(
         // Long changelogs / large fonts / landscape: scroll, never overflow
         scrollable: true,

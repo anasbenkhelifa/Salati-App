@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// The app disables google_fonts runtime fetching (main.dart), so every
 /// family/weight it renders must be bundled under the exact filename
-/// google_fonts looks up: '<Family>-<WeightName>.ttf'.
+/// google_fonts looks up: `<Family>-<WeightName>.ttf`.
 void main() {
   const required = [
     // Tajawal: app-wide text theme (normal, w500, w600→nearest, bold, w800)

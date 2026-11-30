@@ -130,7 +130,9 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(
                   color: _noticeIsError
-                      ? Colors.red.shade700
+                      ? (AppTheme.isLightMode
+                          ? AppTheme.currentDanger
+                          : const Color(0xFFB71C1C))
                       : AppTheme.currentActiveGlow,
                   borderRadius: BorderRadius.circular(14),
                 ),
@@ -231,7 +233,7 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
     return StaggerIn(
       index: staggerIndex,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 8, left: 4, right: 4, top: 4),
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
         child: Row(
           children: [
             Text(
@@ -373,10 +375,10 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
       checked: _applyToAll,
       label: t(context, 'applyToAllPrayers'),
       excludeSemantics: true,
-      onTap: () => _toggleApplyToAll(selectedAdhan.id),
+      onTap: () => _toggleApplyToAll(selectedAdhan),
       child: GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _toggleApplyToAll(selectedAdhan.id),
+      onTap: () => _toggleApplyToAll(selectedAdhan),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         child: Row(
@@ -423,17 +425,58 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
     );
   }
 
-  Future<void> _toggleApplyToAll(String selectedAdhanId) async {
+  Future<void> _toggleApplyToAll(AdhanOption selected) async {
     HapticFeedback.selectionClick();
-    final newValue = !_applyToAll;
-    setState(() => _applyToAll = newValue);
-
-    // Turning on apply-to-all immediately applies the current selection
-    if (newValue) {
-      await _service.setSelectedAdhanForAll(selectedAdhanId);
-      widget.onChanged?.call();
-      if (mounted) _showNotice(t(context, 'appliedToAllPrayers'));
+    if (_applyToAll) {
+      setState(() => _applyToAll = false);
+      return;
     }
+
+    // Overwrites all five prayers' choices: confirm first
+    final isArabic = AppLocaleProvider.of(context).isArabic;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        backgroundColor: AppTheme.currentElevatedSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(
+          t(dialogContext, 'applyToAllConfirmTitle'),
+          style: TextStyle(color: AppTheme.currentTextPrimary),
+        ),
+        content: Text(
+          tf(dialogContext, 'applyToAllConfirmBody', {
+            'adhan': _adhanName(selected, isArabic),
+          }),
+          style: TextStyle(color: AppTheme.currentTextSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(
+              t(dialogContext, 'cancel'),
+              style: TextStyle(color: AppTheme.currentTextSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(
+              t(dialogContext, 'apply'),
+              style: TextStyle(
+                color: AppTheme.currentActiveGlow,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _applyToAll = true);
+    await _service.setSelectedAdhanForAll(selected.id);
+    widget.onChanged?.call();
+    if (mounted) _showNotice(t(context, 'appliedToAllPrayers'));
   }
 
   Future<void> _togglePlayPreview(AdhanOption adhan) async {
@@ -508,6 +551,7 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
       context: context,
       builder:
           (context) => AlertDialog(
+            scrollable: true,
             backgroundColor:
                 AppTheme.isLightMode ? Colors.white : AppTheme.currentSurface,
             shape: RoundedRectangleBorder(
@@ -533,7 +577,7 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
                 onPressed: () => Navigator.pop(context, true),
                 child: Text(
                   t(context, 'deleteAdhan'),
-                  style: const TextStyle(color: Colors.red),
+                  style: TextStyle(color: AppTheme.currentDanger),
                 ),
               ),
             ],
@@ -547,10 +591,17 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
     }
   }
 
-  /// "3:05" — language-neutral, Western digits.
+  /// "3 min 05 s" / "3 د 05 ث" — localized units, Western digits.
   String _formatDuration(Duration duration) {
     final minutes = duration.inMinutes;
-    final seconds = (duration.inSeconds % 60).toString().padLeft(2, '0');
-    return westernDigits('$minutes:$seconds');
+    final seconds = duration.inSeconds % 60;
+    return westernDigits(
+      minutes > 0
+          ? tf(context, 'durationMinSec', {
+              'm': minutes,
+              's': seconds.toString().padLeft(2, '0'),
+            })
+          : tf(context, 'durationSec', {'s': seconds}),
+    );
   }
 }

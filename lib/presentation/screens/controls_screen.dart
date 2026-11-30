@@ -83,11 +83,8 @@ class _ControlsScreenState extends State<ControlsScreen> {
 
   void _showThemeSelector() {
     HapticFeedback.lightImpact();
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      useSafeArea: true,
+    AppSheet.show<void>(
+      context,
       builder: (context) => _ThemeSelectorSheet(),
     );
   }
@@ -279,145 +276,73 @@ class _ControlsScreenState extends State<ControlsScreen> {
   void _showLiveNotifModeSelector() {
     HapticFeedback.lightImpact();
 
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder:
-          (context) => StatefulBuilder(
-            builder: (context, setModalState) {
-              return Container(
-                decoration: BoxDecoration(
-                  color:
-                      AppTheme.isLightMode
-                          ? Colors.white
-                          : (AppTheme.isIslamicMode
-                              ? AppTheme.islamicPrimaryNavy
-                              : const Color(0xFF1B263B)),
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(24),
-                  ),
-                ),
-                child: SafeArea(
-                  top: false,
-                  child: SingleChildScrollView(
+    AppSheet.show<void>(
+      context,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setModalState) => AppSheet(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SheetHeader(
+                icon: Icons.notifications_active_outlined,
+                title: t(sheetContext, 'liveNotificationMode'),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const SizedBox(height: 16),
-                      Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: AppTheme.currentTextSecondary.withValues(alpha: 0.3),
-                          borderRadius: BorderRadius.circular(2),
+                      for (final (mode, key, icon) in const [
+                        (0, 'lnDisabled', Icons.notifications_off_outlined),
+                        (1, 'lnStatic', Icons.notifications_active),
+                        (2, 'lnDynamic', Icons.auto_awesome),
+                      ])
+                        SheetTile(
+                          icon: icon,
+                          title: t(sheetContext, key),
+                          selected: _liveNotifMode == mode,
+                          onTap: () => _selectLiveNotifMode(
+                            sheetContext,
+                            setModalState,
+                            mode,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        t(context, 'liveNotificationMode'),
-                        style: TextStyle(
-                          color: AppTheme.currentTextPrimary,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      _buildModeOption(
-                        0,
-                        t(context, 'lnDisabled'),
-                        Icons.notifications_off_outlined,
-                        setModalState,
-                      ),
-                      _buildModeOption(
-                        1,
-                        t(context, 'lnStatic'),
-                        Icons.notifications_active,
-                        setModalState,
-                      ),
-                      _buildModeOption(
-                        2,
-                        t(context, 'lnDynamic'),
-                        Icons.auto_awesome,
-                        setModalState,
-                      ),
-                      const SizedBox(height: 24),
                     ],
                   ),
-                  ),
                 ),
-              );
-            },
+              ),
+            ],
           ),
+        ),
+      ),
     );
   }
 
-  Widget _buildModeOption(
-    int mode,
-    String label,
-    IconData icon,
+  /// Applies the mode, shows the selection briefly, then closes the SHEET
+  /// (its own context, and only if it is still the open route — never the
+  /// Controls screen underneath).
+  void _selectLiveNotifMode(
+    BuildContext sheetContext,
     StateSetter setModalState,
+    int mode,
   ) {
-    final isSelected = _liveNotifMode == mode;
-    return Semantics(
-      selected: isSelected,
-      button: true,
-      child: InkWell(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        setModalState(() => _liveNotifMode = mode);
-        setState(() => _liveNotifMode = mode);
+    HapticFeedback.lightImpact();
+    setModalState(() => _liveNotifMode = mode);
+    if (mounted) setState(() => _liveNotifMode = mode);
 
-        Future.delayed(const Duration(milliseconds: 150), () async {
-          if (!mounted) return;
-          Navigator.pop(context);
+    Future.delayed(const Duration(milliseconds: 150), () {
+      if (!sheetContext.mounted) return;
+      final route = ModalRoute.of(sheetContext);
+      if (route != null && route.isCurrent) Navigator.of(sheetContext).pop();
+    });
 
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setInt('live_notification_mode', mode);
-          AnalyticsService.instance.logLiveNotifModeChanged(mode);
-
-          if (mounted) {
-            NotificationManager.instance?.provider.refreshMode();
-          }
-        });
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-        color:
-            isSelected
-                ? AppTheme.currentActiveGlow.withValues(alpha: 0.1)
-                : Colors.transparent,
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              color:
-                  isSelected
-                      ? AppTheme.currentActiveGlow
-                      : AppTheme.currentTextSecondary,
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  color:
-                      isSelected
-                          ? AppTheme.currentActiveGlow
-                          : AppTheme.currentTextPrimary,
-                  fontSize: 16,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                ),
-              ),
-            ),
-            if (isSelected)
-              Icon(Icons.check_circle, color: AppTheme.currentActiveGlow),
-          ],
-        ),
-      ),
-      ),
-    );
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('live_notification_mode', mode);
+      AnalyticsService.instance.logLiveNotifModeChanged(mode);
+      NotificationManager.instance?.provider.refreshMode();
+    }();
   }
 
   String _getThemeSubtitle(BuildContext context) {
@@ -516,7 +441,6 @@ class _ControlsScreenState extends State<ControlsScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const SheetHandle(),
             SheetHeader(
               icon: Icons.wb_twilight_outlined,
               title: t(sheetContext, 'asrSchool'),
@@ -575,101 +499,69 @@ class _ControlsScreenState extends State<ControlsScreen> {
   ) {
     HapticFeedback.lightImpact();
 
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder:
-          (context) => Container(
-            height: MediaQuery.of(context).size.height * 0.7,
-            decoration: BoxDecoration(
-              color:
-                  AppTheme.isLightMode
-                      ? Colors.white
-                      : (AppTheme.isIslamicMode
-                          ? AppTheme.islamicPrimaryNavy
-                          : const Color(0xFF1B263B)),
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(24),
-              ),
+    AppSheet.show<void>(
+      context,
+      builder: (sheetContext) => AppSheet(
+        maxHeightFactor: 0.8,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SheetHeader(
+              icon: Icons.calculate_outlined,
+              title: t(sheetContext, 'calcMethod'),
             ),
-            child: Column(
-              children: [
-                const SizedBox(height: 16),
-                // Handle
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppTheme.currentTextSecondary.withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(2),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                children: [
+                  // Automatic Option
+                  _buildMethodOption(
+                    context: sheetContext,
+                    title: t(
+                      sheetContext,
+                      'calcMethodAuto',
+                    ).replaceAll(' ({method})', ''),
+                    subtitle: t(sheetContext, 'calcMethodAutoDesc'),
+                    isSelected: !provider.isManualMethod,
+                    onTap: () async {
+                      HapticFeedback.lightImpact();
+                      await provider.autoDetectMethod();
+                      AnalyticsService.instance
+                          .logCalculationMethodChanged('auto');
+                      if (sheetContext.mounted) Navigator.pop(sheetContext);
+                    },
                   ),
-                ),
-                const SizedBox(height: 20),
-                // Title
-                Text(
-                  t(context, 'calcMethod'),
-                  style: TextStyle(
-                    color: AppTheme.currentTextPrimary,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Expanded(
-                  child: ListView(
-                    padding: EdgeInsets.fromLTRB(
-                      20,
-                      8,
-                      20,
-                      8 + MediaQuery.paddingOf(context).bottom,
-                    ),
-                    children: [
-                      // Automatic Option
-                      _buildMethodOption(
-                        context: context,
-                        title: t(
-                          context,
-                          'calcMethodAuto',
-                        ).replaceAll(' ({method})', ''),
-                        subtitle: t(context, 'calcMethodAutoDesc'),
-                        isSelected: !provider.isManualMethod,
+                  const SizedBox(height: 12),
+                  Divider(color: AppTheme.currentDivider),
+                  const SizedBox(height: 12),
+                  // Manual Options
+                  ...CalculationMethodId.values.map((method) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8.0),
+                      child: _buildMethodOption(
+                        context: sheetContext,
+                        title: _methodName(sheetContext, method),
+                        isSelected: provider.isManualMethod &&
+                            provider.method == method,
                         onTap: () async {
                           HapticFeedback.lightImpact();
-                          await provider.autoDetectMethod();
-                          AnalyticsService.instance.logCalculationMethodChanged('auto');
-                          if (context.mounted) Navigator.pop(context);
+                          await provider.setMethod(method, isManual: true);
+                          AnalyticsService.instance
+                              .logCalculationMethodChanged(method.nameEn);
+                          if (sheetContext.mounted) {
+                            Navigator.pop(sheetContext);
+                          }
                         },
                       ),
-                      const SizedBox(height: 12),
-                      Divider(color: AppTheme.currentDivider),
-                      const SizedBox(height: 12),
-                      // Manual Options
-                      ...CalculationMethodId.values.map((method) {
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 8.0),
-                          child: _buildMethodOption(
-                            context: context,
-                            title: _methodName(context, method),
-                            isSelected:
-                                provider.isManualMethod &&
-                                provider.method == method,
-                            onTap: () async {
-                              HapticFeedback.lightImpact();
-                              await provider.setMethod(method, isManual: true);
-                              AnalyticsService.instance.logCalculationMethodChanged(method.nameEn);
-                              if (context.mounted) Navigator.pop(context);
-                            },
-                          ),
-                        );
-                      }),
-                      const SizedBox(height: 24),
-                    ],
-                  ),
-                ),
-              ],
+                    );
+                  }),
+                ],
+              ),
             ),
-          ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -811,57 +703,30 @@ class _ThemeSelectorSheet extends StatelessWidget {
           ),
         );
 
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.9,
-      ),
-      decoration: BoxDecoration(
-        color: AppTheme.isLightMode
-            ? Colors.white
-            : (AppTheme.isIslamicSpecialMode
-                ? AppTheme.islamicSpecialPrimary
-                : (AppTheme.isIslamicGreenMode
-                    ? AppTheme.islamicGreenPrimary
-                    : (AppTheme.isIslamicMode
-                        ? AppTheme.islamicPrimaryNavy
-                        : const Color(0xFF1B263B)))),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Handle
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppTheme.currentTextSecondary.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(height: 20),
-              // Title
-              Text(
-                t(context, 'chooseTheme'),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: AppTheme.currentTextPrimary,
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 24),
-              // Theme cards, two per row, equal height within a row
-              pair(cards[0], cards[1]),
-              const SizedBox(height: 12),
-              pair(cards[2], cards[3]),
-            ],
+    return AppSheet(
+      maxHeightFactor: 0.9,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SheetHeader(
+            icon: Icons.palette_outlined,
+            title: t(context, 'chooseTheme'),
           ),
-        ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Theme cards, two per row, equal height within a row
+                  pair(cards[0], cards[1]),
+                  const SizedBox(height: 12),
+                  pair(cards[2], cards[3]),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

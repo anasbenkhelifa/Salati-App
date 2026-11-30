@@ -1,6 +1,6 @@
 // Layout regression tests: the main screens and sheets must never overflow
-// vertically on small/large phones, in ar/en/fr, at the largest text scale
-// the app allows (1.3).
+// vertically on small/large phones, in ar/en/fr, up to the largest text
+// scale the app allows (main.dart clamps the system scale to 2.0).
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,12 +17,23 @@ import 'package:adhan_app/presentation/screens/settings_screen.dart';
 import 'package:adhan_app/presentation/widgets/rate_app_sheet.dart';
 import 'package:adhan_app/widgets/update_dialog.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:adhan_app/core/tour/app_tour_service.dart';
 
 import 'helpers/ui_harness.dart';
 
 const sizes = [Size(320, 640), Size(360, 640), Size(412, 915)];
 const langs = ['ar', 'en', 'fr'];
 const scales = [1.0, 1.3];
+
+/// Every size × language at 1.0/1.3, plus accessibility text sizes (1.6 and
+/// 2.0 — the app's clamp) on a typical 360×640 phone.
+final combos = <(Size, String, double)>[
+  for (final size in sizes)
+    for (final lang in langs)
+      for (final scale in scales) (size, lang, scale),
+  for (final lang in langs)
+    for (final scale in const [1.6, 2.0]) (const Size(360, 640), lang, scale),
+];
 
 void main() {
   setUpAll(() async {
@@ -50,11 +61,12 @@ void main() {
   void matrix(
     String name,
     Future<void> Function(WidgetTester, String lang, Size size, double scale)
-        body,
-  ) {
-    for (final size in sizes) {
-      for (final lang in langs) {
-        for (final scale in scales) {
+        body, {
+    bool strictHorizontal = false,
+  }) {
+    for (final (size, lang, scale) in combos) {
+      {
+        {
           testWidgets(
             '$name — ${size.width.toInt()}x${size.height.toInt()} $lang '
             'x$scale',
@@ -72,6 +84,10 @@ void main() {
               }
               expect(recorder.vertical, isEmpty,
                   reason: recorder.vertical.join('\n'));
+              if (strictHorizontal) {
+                expect(recorder.horizontal, isEmpty,
+                    reason: recorder.horizontal.join('\n'));
+              }
               expect(
                 recorder.other.map((d) => d.exceptionAsString()).toList(),
                 isEmpty,
@@ -238,5 +254,81 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await settle(tester);
+  });
+
+  // Tour cards: the footer (progress dots + Finish) used to overflow at
+  // 320dp; checked strictly, even with the wide test font.
+  matrix('Tour tooltip + welcome card', (tester, lang, size, scale) async {
+    await pumpUi(
+      tester,
+      Align(
+        alignment: Alignment.bottomCenter,
+        child: AppTourService.debugTourCard(lang),
+      ),
+      lang: lang,
+      size: size,
+      textScale: scale,
+    );
+    await settle(tester);
+    await pumpUi(
+      tester,
+      AppTourService.debugTourCard(lang, welcome: true),
+      lang: lang,
+      size: size,
+      textScale: scale,
+    );
+    await settle(tester);
+  }, strictHorizontal: true);
+
+  matrix('Rate sheet with keyboard', (tester, lang, size, scale) async {
+    await pumpUi(tester, opener(RateAppSheet.show),
+        lang: lang, size: size, textScale: scale);
+    await tester.tap(find.text('open'));
+    await settle(tester);
+    await tester.tap(find.byIcon(Icons.star_outline_rounded).last);
+    await settle(tester);
+    tester.view.viewInsets = FakeViewPadding(bottom: size.height * 0.4);
+    await settle(tester);
+    // The submit button can be scrolled into view above the keyboard
+    final submit = find.text(lang == 'ar'
+        ? 'إرسال التقييم'
+        : lang == 'fr'
+            ? "Envoyer l'évaluation"
+            : 'Submit Rating');
+    await tester.scrollUntilVisible(
+      submit,
+      100,
+      scrollable: find
+          .descendant(
+            of: find.byType(RateAppSheet),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(
+      tester.getBottomLeft(submit).dy,
+      lessThanOrEqualTo(size.height * 0.6 + 0.5),
+    );
+  });
+
+  matrix('Live notification sheet closes itself, not Controls',
+      (tester, lang, size, scale) async {
+    await pumpUi(tester, const ControlsScreen(),
+        lang: lang, size: size, textScale: scale, shell: false);
+    await settle(tester);
+    await tester.scrollUntilVisible(
+      find.byIcon(Icons.notifications_active_outlined),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.byIcon(Icons.notifications_active_outlined));
+    await settle(tester);
+    await tester.tap(find.byIcon(Icons.notifications_active_outlined));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.auto_awesome));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byType(ControlsScreen), findsOneWidget);
   });
 }

@@ -49,10 +49,12 @@ class CountdownParts {
 /// Parse countdown into separate parts for true centering
 /// - sign: "+" or "-"
 /// - time: "MM:SS" or "HH:MM:SS" (centered)
+/// Negative durations (a target already in the past) render as zero.
 CountdownParts formatCountdownParts(Duration duration, {required String sign}) {
-  final hours = duration.inHours.abs();
-  final minutes = (duration.inMinutes % 60).abs();
-  final seconds = (duration.inSeconds % 60).abs();
+  final d = duration.isNegative ? Duration.zero : duration;
+  final hours = d.inHours;
+  final minutes = d.inMinutes % 60;
+  final seconds = d.inSeconds % 60;
 
   String timeStr;
   if (hours > 0) {

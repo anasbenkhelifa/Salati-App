@@ -346,6 +346,14 @@ class _LivingBackgroundPainter extends CustomPainter {
     final pc = pageController;
     if (pc != null && pc.hasClients && pc.position.haveDimensions) {
       parallax = ((pc.page ?? 1.0) - 1.0) * size.width * 0.15;
+      // The lattice only extends latticeMargin past each edge and the drift
+      // already uses up to one tile of it: on wide screens (tablets, Fold
+      // inner displays ≥ ~667dp) unclamped parallax slid past that edge
+      // and exposed a pattern-less strip.
+      parallax = parallax.clamp(
+        -(latticeMargin - _tile),
+        latticeMargin - _tile,
+      );
     }
 
     final image = latticeImage;

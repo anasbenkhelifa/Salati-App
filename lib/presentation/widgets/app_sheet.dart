@@ -152,7 +152,7 @@ class SheetHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: compact
-          ? const EdgeInsets.fromLTRB(20, 4, 12, 4)
+          ? const EdgeInsetsDirectional.fromSTEB(20, 4, 12, 4)
           : const EdgeInsets.fromLTRB(20, 14, 20, 14),
       child: Row(
         children: [
@@ -162,8 +162,8 @@ class SheetHeader extends StatelessWidget {
             height: 46,
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+                begin: AlignmentDirectional.topStart,
+                end: AlignmentDirectional.bottomEnd,
                 colors: AppTheme.currentAccentGradient.colors
                     .map((c) => c.withValues(alpha: 0.22))
                     .toList(),
@@ -206,7 +206,7 @@ class SheetHeader extends StatelessWidget {
               ],
             ),
           ),
-          if (trailing != null) trailing!,
+          if (trailing != null) Flexible(child: trailing!),
         ],
       ),
     );
@@ -289,8 +289,8 @@ class SheetTile extends StatelessWidget {
         decoration: BoxDecoration(
           gradient: selected
               ? LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
+                  begin: AlignmentDirectional.centerStart,
+                  end: AlignmentDirectional.centerEnd,
                   colors: AppTheme.currentAccentGradient.colors
                       .map((c) => c.withValues(alpha: isLight ? 0.10 : 0.16))
                       .toList(),

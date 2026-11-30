@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/app_theme_provider.dart';
 import '../../core/localization/strings.dart';
 import '../../core/tour/tour_key_registry.dart';
 import '../../core/localization/western_digits.dart';
@@ -27,6 +28,7 @@ import '../widgets/ui_settings.dart';
 import '../../data/services/prayer_log_service.dart';
 import '../../data/services/notification_service.dart';
 import '../widgets/glass_container.dart';
+import '../widgets/crescent_loader.dart';
 import '../widgets/app_sheet.dart' show StaggerIn;
 import '../../core/theme/app_motion.dart';
 import '../../services/update_service.dart';
@@ -72,6 +74,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     _provider = context.read<PrayerTimesApiProvider>();
     _provider.addListener(_onProviderChanged);
     _hijriProvider.addListener(_onProviderChanged);
+    // AppTheme colours are static getters: repaint on theme switches
+    AppThemeProvider.instance.addListener(_onThemeChanged);
     UiSettings.changed.addListener(_readDisplayPrefs);
     _initializePrayerTimes();
     SharedPreferences.getInstance().then((p) {
@@ -178,10 +182,20 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     setState(() {});
   }
 
+  void _onThemeChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    // Never leave a toast floating over other pages
+    for (final toast in _toasts.toList()) {
+      toast.close();
+    }
+    _toasts.clear();
     _provider.removeListener(_onProviderChanged);
     _hijriProvider.removeListener(_onProviderChanged);
+    AppThemeProvider.instance.removeListener(_onThemeChanged);
     UiSettings.changed.removeListener(_readDisplayPrefs);
     super.dispose();
   }
@@ -205,16 +219,20 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                     Padding(
                       // Keep the centered title clear of the journal button
                       padding: const EdgeInsets.symmetric(horizontal: 52),
+                      // Shrinks (never ellipsizes) to stay clear of the
+                      // journal button — "Horaires de prière" at 320dp
                       child: Center(
-                        child: Text(
-                          t(context, 'prayerTimes'),
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: AppTheme.currentTextPrimary,
-                            fontSize: 28,
-                            fontWeight: FontWeight.bold,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            t(context, 'prayerTimes'),
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            style: TextStyle(
+                              color: AppTheme.currentTextPrimary,
+                              fontSize: 28,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
                       ),
@@ -294,7 +312,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          CircularProgressIndicator(color: AppTheme.currentActiveGlow),
+          const RepaintBoundary(child: CrescentLoader()),
           const SizedBox(height: 16),
           Text(
             t(context, 'gettingLocation'),
@@ -534,7 +552,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       title = t(context, fitr ? 'eidFitrGreeting' : 'eidAdhaGreeting');
       subtitle = t(context, 'eidGreeting');
       emoji = fitr ? '🎉' : '🐑';
-      bannerColor = Colors.amber;
+      bannerColor = AppTheme.currentEidColor;
     } else if (isRamadan) {
       title = t(context, 'ramadanGreeting');
       // Laylat al-Qadr (eve of the 27th) falls inside Ramadan: announce it
@@ -543,13 +561,13 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
           ? t(context, 'event_laylatAlQadr')
           : _ramadanStatus(context, hijriDate);
       emoji = '🌙';
-      bannerColor = Colors.purple;
+      bannerColor = AppTheme.currentRamadanColor;
     } else {
       final event = currentEvent!;
       title = t(context, 'event_${event.name}');
       subtitle = hijriText;
       emoji = event.emoji;
-      bannerColor = Colors.teal;
+      bannerColor = AppTheme.currentEventColor;
     }
 
     // Avoid "Ramadan Kareem / Ramadan Kareem": when the status line just
@@ -757,19 +775,23 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                   vertical: 6,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.orange.withValues(alpha: 0.2),
+                  color: AppTheme.currentCaution.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.cloud_off, color: Colors.orange, size: 14),
+                    Icon(
+                      Icons.cloud_off,
+                      color: AppTheme.currentCaution,
+                      size: 14,
+                    ),
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
                         t(context, 'offlineMode'),
-                        style: const TextStyle(
-                          color: Colors.orange,
+                        style: TextStyle(
+                          color: AppTheme.currentCaution,
                           fontSize: 12,
                         ),
                       ),
@@ -783,46 +805,50 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     );
   }
 
+  /// Glass status toasts currently on screen (removed if the screen goes).
+  final Set<_GpsToastHandle> _toasts = {};
+
   /// Glass status toast (shared by the GPS and city-picker flows).
-  OverlayEntry _showGpsToast(
-    OverlayState overlay,
-    ValueNotifier<_GpsToastStatus> status,
-    ValueNotifier<String> city,
-  ) {
-    final entry = OverlayEntry(
-      builder: (_) => _GpsToast(status: status, city: city),
-    );
-    overlay.insert(entry);
-    return entry;
+  _GpsToastHandle _showGpsToast(OverlayState overlay) {
+    final handle = _GpsToastHandle(overlay);
+    _toasts.add(handle);
+    return handle;
+  }
+
+  /// Shows the result for a moment, then removes the toast.
+  Future<void> _finishToast(_GpsToastHandle toast, bool success) async {
+    toast.status.value =
+        success ? _GpsToastStatus.success : _GpsToastStatus.error;
+    await Future.delayed(const Duration(milliseconds: 2400));
+    _closeToast(toast);
+  }
+
+  void _closeToast(_GpsToastHandle toast) {
+    _toasts.remove(toast);
+    toast.close();
   }
 
   Future<void> _handleUpdateLocation(BuildContext context) async {
     if (_isLocationRefreshing) return;
     _isLocationRefreshing = true;
     final isArabic = AppLocaleProvider.of(context).isArabic;
-
-    final statusNotifier = ValueNotifier<_GpsToastStatus>(
-      _GpsToastStatus.loading,
-    );
-    final cityNotifier = ValueNotifier<String>('');
-    final entry = _showGpsToast(
-      Overlay.of(context),
-      statusNotifier,
-      cityNotifier,
-    );
-
-    final success = await _provider.refreshLocation();
-
-    cityNotifier.value = _provider.getCityOnly(isArabic);
-    statusNotifier.value =
-        success ? _GpsToastStatus.success : _GpsToastStatus.error;
-
-    await Future.delayed(const Duration(milliseconds: 2400));
-    entry.remove();
-    statusNotifier.dispose();
-    cityNotifier.dispose();
-    _isLocationRefreshing = false;
-    if (mounted) setState(() {});
+    final toast = _showGpsToast(Overlay.of(context));
+    var success = false;
+    try {
+      success = await _provider.refreshLocation();
+      toast.city.value = _provider.getCityOnly(isArabic);
+    } catch (e) {
+      debugPrint('[PrayerTimesScreen] Location refresh failed: $e');
+    } finally {
+      // Always reset, whatever happened above
+      _isLocationRefreshing = false;
+      if (mounted) setState(() {});
+    }
+    if (mounted) {
+      await _finishToast(toast, success);
+    } else {
+      _closeToast(toast);
+    }
   }
 
   Future<void> _openLocationPicker(BuildContext context) async {
@@ -833,49 +859,46 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     if (result == null || !mounted) return;
 
     // Same glass toast as the GPS flow
-    final statusNotifier = ValueNotifier<_GpsToastStatus>(
-      _GpsToastStatus.loading,
-    );
-    final cityNotifier = ValueNotifier<String>('');
-    final entry = _showGpsToast(overlay, statusNotifier, cityNotifier);
+    final toast = _showGpsToast(overlay);
+    var success = false;
+    try {
+      // The Nominatim search result is in the current UI language only.
+      // Resolve the picked coordinates in BOTH languages so the header
+      // keeps following the app language afterwards.
+      final bilingual = await BilingualLocationService().getLocationNames(
+        result.lat,
+        result.lng,
+      );
 
-    // The Nominatim search result is in the current UI language only.
-    // Resolve the picked coordinates in BOTH languages so the header
-    // keeps following the app language afterwards.
-    final bilingual = await BilingualLocationService().getLocationNames(
-      result.lat,
-      result.lng,
-    );
-
-    final success = await _provider.setManualLocation(
-      lat: result.lat,
-      lng: result.lng,
-      cityAr: (bilingual != null && bilingual.cityAr.isNotEmpty)
-          ? bilingual.cityAr
-          : result.cityName,
-      cityEn: (bilingual != null && bilingual.cityEn.isNotEmpty)
-          ? bilingual.cityEn
-          : result.cityName,
-      countryAr: (bilingual != null && bilingual.countryAr.isNotEmpty)
-          ? bilingual.countryAr
-          : result.countryName,
-      countryEn: (bilingual != null && bilingual.countryEn.isNotEmpty)
-          ? bilingual.countryEn
-          : result.countryName,
-      isoCountryCode: result.isoCountryCode.isNotEmpty
-          ? result.isoCountryCode
-          : (bilingual?.isoCountryCode ?? ''),
-    );
-
-    cityNotifier.value = _provider.getCityOnly(isArabic);
-    statusNotifier.value =
-        success ? _GpsToastStatus.success : _GpsToastStatus.error;
-    if (mounted) setState(() {});
-
-    await Future.delayed(const Duration(milliseconds: 2400));
-    entry.remove();
-    statusNotifier.dispose();
-    cityNotifier.dispose();
+      success = await _provider.setManualLocation(
+        lat: result.lat,
+        lng: result.lng,
+        cityAr: (bilingual != null && bilingual.cityAr.isNotEmpty)
+            ? bilingual.cityAr
+            : result.cityName,
+        cityEn: (bilingual != null && bilingual.cityEn.isNotEmpty)
+            ? bilingual.cityEn
+            : result.cityName,
+        countryAr: (bilingual != null && bilingual.countryAr.isNotEmpty)
+            ? bilingual.countryAr
+            : result.countryName,
+        countryEn: (bilingual != null && bilingual.countryEn.isNotEmpty)
+            ? bilingual.countryEn
+            : result.countryName,
+        isoCountryCode: result.isoCountryCode.isNotEmpty
+            ? result.isoCountryCode
+            : (bilingual?.isoCountryCode ?? ''),
+      );
+      toast.city.value = _provider.getCityOnly(isArabic);
+    } catch (e) {
+      debugPrint('[PrayerTimesScreen] Manual location failed: $e');
+    }
+    if (mounted) {
+      setState(() {});
+      await _finishToast(toast, success);
+    } else {
+      _closeToast(toast);
+    }
   }
 
   /// Slim, non-interactive sunrise (Shuruq) row between Fajr and Dhuhr —
@@ -897,7 +920,11 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
         ),
         child: Row(
           children: [
-            const Icon(Icons.wb_twilight, color: Color(0xFFFFB74D), size: 20),
+            Icon(
+              Icons.wb_twilight,
+              color: AppTheme.currentSunrise,
+              size: 20,
+            ),
             const SizedBox(width: 14),
             Expanded(
               child: Text(
@@ -1170,10 +1197,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                 flex: 2,
                                 child: _nameChip(
                                   ramadanLabel,
-                                  Colors.purple,
-                                  AppTheme.isLightMode
-                                      ? Colors.purple.shade700
-                                      : Colors.purple.shade200,
+                                  AppTheme.currentRamadanColor,
+                                  AppTheme.currentRamadanColor,
                                 ),
                               ),
                             ],
@@ -1380,6 +1405,33 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
 
 enum _GpsToastStatus { loading, success, error }
 
+/// One glass toast in the overlay plus its state; [close] is idempotent.
+class _GpsToastHandle {
+  final ValueNotifier<_GpsToastStatus> status =
+      ValueNotifier(_GpsToastStatus.loading);
+  final ValueNotifier<String> city = ValueNotifier('');
+  late final OverlayEntry _entry;
+  bool _closed = false;
+
+  _GpsToastHandle(OverlayState overlay) {
+    _entry = OverlayEntry(
+      builder: (_) => _GpsToast(status: status, city: city),
+    );
+    overlay.insert(_entry);
+  }
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _entry.remove();
+    // Dispose after the entry's widgets have unsubscribed
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      status.dispose();
+      city.dispose();
+    });
+  }
+}
+
 class _GpsToast extends StatefulWidget {
   final ValueNotifier<_GpsToastStatus> status;
   final ValueNotifier<String> city;
@@ -1455,9 +1507,9 @@ class _GpsToastState extends State<_GpsToast> with TickerProviderStateMixin {
       case _GpsToastStatus.loading:
         return AppTheme.currentActiveGlow;
       case _GpsToastStatus.success:
-        return const Color(0xFF4CAF50);
+        return AppTheme.currentSuccess;
       case _GpsToastStatus.error:
-        return const Color(0xFFFF9800);
+        return AppTheme.currentCaution;
     }
   }
 
@@ -1482,10 +1534,7 @@ class _GpsToastState extends State<_GpsToast> with TickerProviderStateMixin {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             decoration: BoxDecoration(
-              color:
-                  AppTheme.isLightMode
-                      ? Colors.white.withValues(alpha: 0.96)
-                      : const Color(0xFF1A2740).withValues(alpha: 0.92),
+              color: AppTheme.currentElevatedSurface.withValues(alpha: 0.96),
               borderRadius: BorderRadius.circular(22),
               border: Border.all(
                 color: _accentColor.withValues(alpha: 0.35),
@@ -1615,7 +1664,7 @@ class _GpsToastState extends State<_GpsToast> with TickerProviderStateMixin {
           Text(
             subtitle,
             style: TextStyle(
-              color: AppTheme.currentTextSecondary.withValues(alpha: 0.65),
+              color: AppTheme.currentTextMuted,
               fontSize: 12,
               height: 1.2,
             ),

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/app_theme_provider.dart';
 import '../../core/tour/tour_key_registry.dart';
 import '../../core/localization/strings.dart';
 import '../../core/localization/western_digits.dart';
@@ -42,6 +43,8 @@ class _HomeScreenState extends State<HomeScreen>
     // Only the clock widgets listen to [clock]; the screen itself rebuilds
     // only when prayer data or the Hijri date change.
     _prayerProvider = context.read<PrayerTimesApiProvider>();
+    // AppTheme colours are static getters: repaint on theme switches
+    AppThemeProvider.instance.addListener(_onThemeChanged);
     _initProviders();
   }
 
@@ -69,10 +72,15 @@ class _HomeScreenState extends State<HomeScreen>
     if (mounted) setState(() {});
   }
 
+  void _onThemeChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     _hijriProvider.removeListener(_onUpdate);
     _prayerProvider.removeListener(_onUpdate);
+    AppThemeProvider.instance.removeListener(_onThemeChanged);
     super.dispose();
   }
 
@@ -207,7 +215,7 @@ class _HomeScreenState extends State<HomeScreen>
         Text(
           period,
           style: TextStyle(
-            color: AppTheme.currentTextPrimary.withValues(alpha: 0.6),
+            color: AppTheme.currentTextMuted,
             fontSize: 14,
             fontWeight: FontWeight.w600,
           ),
@@ -464,7 +472,7 @@ class _HomeScreenState extends State<HomeScreen>
         ),
         countdownSign: parts.sign,
         countdownTime: parts.time,
-        color: const Color(0xFF4CAF50), // Calm green
+        color: AppTheme.currentSuccess, // Calm green
       );
     }
 
@@ -481,7 +489,7 @@ class _HomeScreenState extends State<HomeScreen>
       countdownTime: parts.time,
       // Red within the last 20 minutes, otherwise the accent color
       color: remaining.inMinutes < _warningMinutes
-          ? const Color(0xFFE57373)
+          ? AppTheme.currentDanger
           : AppTheme.currentActiveGlow,
     );
   }
