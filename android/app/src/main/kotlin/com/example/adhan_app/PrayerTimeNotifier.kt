@@ -2,9 +2,7 @@ package com.example.adhan_app
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.media.AudioAttributes
 import android.os.Build
 import android.os.VibrationAttributes
@@ -57,15 +55,7 @@ object PrayerTimeNotifier {
             }
             val body = if (late) "" else shown
 
-            val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val openPi = open?.let {
-                PendingIntent.getActivity(
-                    context, 300 + idx, it,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-            }
+            val openPi = Compat.openAppPendingIntent(context, 300 + idx)
 
             val notification = NotificationCompat.Builder(context, if (headsUp) CHANNEL_ALERT else CHANNEL_QUIET)
                 .setSmallIcon(R.drawable.ic_stat_adhan)
@@ -77,7 +67,7 @@ object PrayerTimeNotifier {
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setTimeoutAfter(EXPIRE_MS)
-                .apply { if (openPi != null) setContentIntent(openPi) }
+                .setContentIntent(openPi)
                 .build()
 
             context.getSystemService(NotificationManager::class.java)
@@ -88,6 +78,7 @@ object PrayerTimeNotifier {
     }
 
     private fun ensureChannels(context: Context, lang: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return // no channels before API 26
         val nm = context.getSystemService(NotificationManager::class.java)
         val (alertName, quietName) = when (lang) {
             "ar" -> "تنبيه دخول الوقت" to "إشعار دخول الوقت"
@@ -127,6 +118,14 @@ object PrayerTimeNotifier {
                 context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             }
             if (!vibrator.hasVibrator()) return
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(
+                    pattern, -1,
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+                )
+                return
+            }
             val effect = VibrationEffect.createWaveform(pattern, -1)
             if (Build.VERSION.SDK_INT >= 33) {
                 vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))

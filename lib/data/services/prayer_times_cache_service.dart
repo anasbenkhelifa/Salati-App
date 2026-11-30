@@ -349,6 +349,12 @@ class PrayerTimesCacheService {
     await prefs.setBool(keyElevationCorrection, enabled);
   }
 
+  /// One day's timings from the multi-day cache (null if not cached).
+  Future<AlAdhanTimings?> loadTimingsForDate(DateTime date) async {
+    final all = await loadPrayerTimesByDate();
+    return all?[DateFormat('yyyy-MM-dd', 'en_US').format(date)];
+  }
+
   // ========== SETTINGS (legacy support) ==========
 
   /// Save calculation method setting

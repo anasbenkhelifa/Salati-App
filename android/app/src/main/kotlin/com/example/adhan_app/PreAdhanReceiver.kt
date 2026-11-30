@@ -140,13 +140,7 @@ class PreAdhanReceiver : BroadcastReceiver() {
         }
         
         // Open app intent
-        val openAppIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val openAppPendingIntent = PendingIntent.getActivity(
-            context, 0, openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val openAppPendingIntent = Compat.openAppPendingIntent(context, 0)
         
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setContentTitle(title)

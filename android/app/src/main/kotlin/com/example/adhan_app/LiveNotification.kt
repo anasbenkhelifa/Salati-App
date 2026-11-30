@@ -116,7 +116,7 @@ object LiveNotification {
         }
         if (!shouldShow(context)) return
         try {
-            context.startForegroundService(Intent(context, AdhanForegroundService::class.java))
+            Compat.startForegroundService(context, Intent(context, AdhanForegroundService::class.java))
         } catch (e: Exception) {
             Log.e(TAG, "Could not start live notification: ${e.message}")
         }

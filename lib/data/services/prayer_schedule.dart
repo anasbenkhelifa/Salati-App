@@ -26,12 +26,38 @@ class PrayerSchedule {
   /// today's Fajr + 24h).
   final DateTime nextFajr;
 
-  const PrayerSchedule._(this.times, this.sunrise, this.nextFajr);
+  /// The previous day's five prayers, when known. At high latitudes the
+  /// previous day's Isha can fall AFTER midnight, i.e. still be upcoming
+  /// early in the morning — it must win over today's Fajr.
+  final List<DateTime>? previousDay;
+
+  const PrayerSchedule._(this.times, this.sunrise, this.nextFajr,
+      [this.previousDay]);
 
   static const int fajr = 0, dhuhr = 1, asr = 2, maghrib = 3, isha = 4;
 
   /// Returns null when the timings can't be interpreted (corrupt cache).
-  static PrayerSchedule? fromTimings(AlAdhanTimings t, {DateTime? baseDate}) {
+  static PrayerSchedule? fromTimings(
+    AlAdhanTimings t, {
+    DateTime? baseDate,
+    AlAdhanTimings? previousDay,
+  }) {
+    final s = _fromTimings(t, baseDate: baseDate);
+    if (s == null || previousDay == null || !previousDay.hasInstants) return s;
+    DateTime at(int ms) => DateTime.fromMillisecondsSinceEpoch(ms);
+    final prev = [
+      at(previousDay.fajrMs!),
+      at(previousDay.dhuhrMs!),
+      at(previousDay.asrMs!),
+      at(previousDay.maghribMs!),
+      at(previousDay.ishaMs!),
+    ];
+    // Only meaningful if it really precedes this day's prayers
+    if (!prev.last.isBefore(s.times.first)) return s;
+    return PrayerSchedule._(s.times, s.sunrise, s.nextFajr, prev);
+  }
+
+  static PrayerSchedule? _fromTimings(AlAdhanTimings t, {DateTime? baseDate}) {
     if (t.hasInstants) {
       DateTime at(int ms) => DateTime.fromMillisecondsSinceEpoch(ms);
       final times = [
@@ -101,6 +127,7 @@ class PrayerSchedule {
       times.map(shift).toList(),
       sunrise == null ? null : shift(sunrise!),
       shift(nextFajr),
+      previousDay?.map(shift).toList(),
     );
   }
 
@@ -108,6 +135,12 @@ class PrayerSchedule {
   /// this is the following day's Fajr (index 0).
   ({int index, DateTime time}) next(DateTime now) {
     final s = _alignedTo(now);
+    final prev = s.previousDay;
+    if (prev != null) {
+      for (var i = 0; i < prev.length; i++) {
+        if (prev[i].isAfter(now)) return (index: i, time: prev[i]);
+      }
+    }
     for (var i = 0; i < s.times.length; i++) {
       if (s.times[i].isAfter(now)) return (index: i, time: s.times[i]);
     }
@@ -121,6 +154,12 @@ class PrayerSchedule {
     final s = _alignedTo(now);
     for (var i = s.times.length - 1; i >= 0; i--) {
       if (!s.times[i].isAfter(now)) return (index: i, time: s.times[i]);
+    }
+    final prev = s.previousDay;
+    if (prev != null) {
+      for (var i = prev.length - 1; i >= 0; i--) {
+        if (!prev[i].isAfter(now)) return (index: i, time: prev[i]);
+      }
     }
     final last = s.times[isha];
     return (

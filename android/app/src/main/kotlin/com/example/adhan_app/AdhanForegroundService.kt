@@ -532,10 +532,26 @@ class AdhanForegroundService : Service() {
         playbackWakeLock = null
     }
 
+    // Legacy (API 24/25) focus listener, kept so it can be abandoned
+    private val legacyFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        Log.d(TAG, "Audio focus change (legacy): $change")
+        if (change == AudioManager.AUDIOFOCUS_LOSS ||
+            change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            if (isAdhanPlaying) handler.post { stopAdhanPlayback() }
+        }
+    }
+
     /** Request transient focus; false if refused (e.g. during a call). */
     private fun requestAdhanAudioFocus(): Boolean {
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager = am
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            @Suppress("DEPRECATION")
+            return am.requestAudioFocus(
+                legacyFocusListener, AudioManager.STREAM_ALARM,
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+            ) != AudioManager.AUDIOFOCUS_REQUEST_FAILED
+        }
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -556,6 +572,11 @@ class AdhanForegroundService : Service() {
     }
 
     private fun abandonAdhanAudioFocus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            @Suppress("DEPRECATION")
+            audioManager?.abandonAudioFocus(legacyFocusListener)
+            return
+        }
         audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
         audioFocusRequest = null
     }
@@ -585,13 +606,19 @@ class AdhanForegroundService : Service() {
         // Unregister hardware stop listeners first
         unregisterHardwareStopListeners()
         
-        try {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-            mediaPlayer = null
-        } catch (e: Exception) {
-            Log.e(TAG, "Error stopping MediaPlayer: ${e.message}")
+        val player = mediaPlayer
+        mediaPlayer = null
+        if (player != null) {
+            // stop() is illegal while still Preparing / in Error; always release
+            try {
+                if (playerStarted) player.stop()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error stopping MediaPlayer: ${e.message}")
+            } finally {
+                try { player.release() } catch (_: Exception) {}
+            }
         }
+        playerStarted = false
         
         isAdhanPlaying = false
         currentOccurrenceKey = null
@@ -937,13 +964,7 @@ class AdhanForegroundService : Service() {
         }
         
         // Open app intent
-        val openAppIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val openAppPendingIntent = PendingIntent.getActivity(
-            this, 0, openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val openAppPendingIntent = Compat.openAppPendingIntent(this, 0)
         
 
         // Use BigTextStyle for expanded view
@@ -1187,15 +1208,7 @@ class AdhanForegroundService : Service() {
         TimeLabels.format(this, label, if (isArabic) "ar" else (prefs.getString("flutter.app_language", "en") ?: "en"))
 
     private fun buildNotification(content: LiveContent): Notification {
-        val openAppIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val openAppPendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val openAppPendingIntent = Compat.openAppPendingIntent(this, 0)
 
         val dismissIntent = Intent(this, NotificationDismissReceiver::class.java).apply {
             action = "com.example.adhan_app.NOTIFICATION_DISMISSED"

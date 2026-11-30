@@ -201,13 +201,17 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 putExtra(AdhanForegroundService.EXTRA_IS_ASSET, isAsset)
             }
             
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(serviceIntent)
-            } else {
-                context.startService(serviceIntent)
+            try {
+                Compat.startForegroundService(context, serviceIntent)
+                Log.d(TAG, "AdhanForegroundService started for $prayerName with adhan: $adhanPath")
+            } catch (e: Exception) {
+                // Android 12+ only lets an EXACT alarm start a foreground
+                // service from the background. With exact alarms not allowed
+                // (inexact fallback) the adhan can't play — alert visibly.
+                Log.e(TAG, "Cannot start adhan service (${e.javaClass.simpleName}) - heads-up instead")
+                PrayerTimeNotifier.vibrateAlarm(context)
+                PrayerTimeNotifier.post(context, prayerId, prayerTime, headsUp = true)
             }
-            
-            Log.d(TAG, "AdhanForegroundService started for $prayerName with adhan: $adhanPath")
 
         } catch (e: Exception) {
             Log.e(TAG, "Error starting Adhan service: ${e.message}", e)

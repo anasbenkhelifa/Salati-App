@@ -275,4 +275,31 @@ void main() {
     expect(ishaGap(plain.timings), 90);
     expect(ishaGap(shifted.timings), 120);
   });
+
+  test("previous day's after-midnight Isha is next early in the morning",
+      () async {
+    // Paris, late June: Isha (angle-based) falls after midnight
+    final d20 = await calc(48.8566, 2.3522, DateTime(2026, 6, 20));
+    final d21 = await calc(48.8566, 2.3522, DateTime(2026, 6, 21));
+    final prevIsha =
+        DateTime.fromMillisecondsSinceEpoch(d20.timings.ishaMs!);
+    // Sanity: that Isha really is on the 21st (after midnight)
+    final todayFajr =
+        DateTime.fromMillisecondsSinceEpoch(d21.timings.fajrMs!);
+    expect(prevIsha.isBefore(todayFajr), isTrue);
+
+    final s = PrayerSchedule.fromTimings(d21.timings,
+        previousDay: d20.timings)!;
+    final justBefore = prevIsha.subtract(const Duration(minutes: 5));
+    expect(s.next(justBefore).index, PrayerSchedule.isha);
+    expect(s.next(justBefore).time, prevIsha);
+    expect(s.previous(justBefore).index, PrayerSchedule.maghrib);
+    final p = s.progress(justBefore);
+    expect(p, greaterThan(0.5));
+    expect(p, lessThan(1.0));
+    // After it, today's Fajr is next and yesterday's Isha is "previous"
+    final justAfter = prevIsha.add(const Duration(minutes: 5));
+    expect(s.next(justAfter).index, PrayerSchedule.fajr);
+    expect(s.previous(justAfter).time, prevIsha);
+  });
 }

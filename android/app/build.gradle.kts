@@ -83,7 +83,12 @@ android {
                 "proguard-rules.pro"
             )
             signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
+                ?: signingConfigs.getByName("debug").also {
+                    logger.warn(
+                        "WARNING: key.properties not found - this release build is signed " +
+                            "with the DEBUG key and cannot update a Play/release install."
+                    )
+                }
         }
     }
 }

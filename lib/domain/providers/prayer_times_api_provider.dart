@@ -194,7 +194,24 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     if (r == null) return null;
     DateTime? base;
     if (_prayerTimesDate != null) base = DateTime.tryParse(_prayerTimesDate!);
-    return PrayerSchedule.fromTimings(r.timings, baseDate: base);
+    return PrayerSchedule.fromTimings(
+      r.timings,
+      baseDate: base,
+      previousDay: _previousDayTimings,
+    );
+  }
+
+  /// The day before [_prayerTimesDate], from the multi-day cache (an Isha
+  /// after midnight at high latitudes is still upcoming early next morning).
+  AlAdhanTimings? _previousDayTimings;
+
+  Future<void> _loadPreviousDayTimings() async {
+    final base = _prayerTimesDate != null
+        ? DateTime.tryParse(_prayerTimesDate!)
+        : null;
+    final day = base ?? DateTime.now();
+    _previousDayTimings = await _cacheService
+        .loadTimingsForDate(DateTime(day.year, day.month, day.day - 1));
   }
 
   /// [instant] as wall-clock time at the prayer location (what the prayer
@@ -327,6 +344,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     _isFromCache = true;
     _prayerTimesDate = cached.prayerTimesDate;
     _state = PrayerDataState.success;
+    await _loadPreviousDayTimings();
 
     // NOTIFY UI IMMEDIATELY - Home can now render with cached data
     notifyListeners();
@@ -402,6 +420,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       }
 
       await _cacheService.savePrayerTimesByDate(byDate);
+      await _loadPreviousDayTimings();
 
       // Keep the Hijri per-date cache in sync with the same offline window,
       // even when the live notification (its other refresher) is disabled

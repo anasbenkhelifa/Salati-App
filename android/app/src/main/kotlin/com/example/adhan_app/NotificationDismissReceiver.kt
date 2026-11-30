@@ -26,7 +26,7 @@ class NotificationDismissReceiver : BroadcastReceiver() {
         }
         Log.d(TAG, "Notification dismissed - re-posting live countdown")
         try {
-            context.startForegroundService(Intent(context, AdhanForegroundService::class.java))
+            Compat.startForegroundService(context, Intent(context, AdhanForegroundService::class.java))
         } catch (e: Exception) {
             Log.e(TAG, "Failed to restart service: ${e.message}")
         }

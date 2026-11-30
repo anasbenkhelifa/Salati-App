@@ -184,14 +184,7 @@ class PrayerWidgetProvider : AppWidgetProvider() {
         }
 
         // Set click intent on entire widget root (FrameLayout)
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-        if (launchIntent != null) {
-            val pendingIntent = android.app.PendingIntent.getActivity(
-                context, 0, launchIntent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
-            )
-            views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
-        }
+        views.setOnClickPendingIntent(R.id.widget_root, Compat.openAppPendingIntent(context, 0))
         
         appWidgetManager.updateAppWidget(appWidgetId, views)
     }

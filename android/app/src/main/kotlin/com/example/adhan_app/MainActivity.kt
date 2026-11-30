@@ -17,6 +17,13 @@ class MainActivity : FlutterActivity() {
         const val KEY_ENABLED = "live_notification_enabled"
     }
 
+    override fun onPause() {
+        super.onPause()
+        // Settings changed in the app (alert modes, adhan choice, language…)
+        // must also reach the Direct Boot copy used before the first unlock.
+        NativePrefs.mirrorForDirectBoot(this)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         
