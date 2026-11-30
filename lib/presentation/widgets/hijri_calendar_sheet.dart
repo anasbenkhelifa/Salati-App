@@ -9,6 +9,7 @@ import '../../core/localization/strings.dart';
 import '../../core/localization/western_digits.dart';
 import '../../core/localization/app_locale_provider.dart';
 import 'app_sheet.dart';
+import 'tap_target.dart';
 
 /// Full offline Hijri calendar: month grid with the Gregorian equivalent in
 /// every cell, month/year navigation, and a footer showing the selected day
@@ -39,23 +40,11 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
   static const int _minYear = 1357;
   static const int _maxYear = 1499;
 
-  static const List<String> _monthsAr = [
-    'محرم', 'صفر', 'ربيع الأول', 'ربيع الثاني',
-    'جمادى الأولى', 'جمادى الآخرة', 'رجب', 'شعبان',
-    'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة',
-  ];
-  static const List<String> _monthsEn = [
-    'Muharram', 'Safar', 'Rabi\' al-Awwal', 'Rabi\' al-Thani',
-    'Jumada al-Awwal', 'Jumada al-Thani', 'Rajab', 'Sha\'ban',
-    'Ramadan', 'Shawwal', 'Dhu al-Qi\'dah', 'Dhu al-Hijjah',
-  ];
-
   // Week starts on Sunday; Directionality flips the row for Arabic.
-  static const List<String> _weekdaysAr = [
-    'الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت',
+  static const List<String> _weekdayKeys = [
+    'weekdaySun', 'weekdayMon', 'weekdayTue', 'weekdayWed',
+    'weekdayThu', 'weekdayFri', 'weekdaySat',
   ];
-  static const List<String> _weekdaysEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  static const List<String> _weekdaysFr = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
 
   final HijriCalendar _converter = HijriCalendar();
 
@@ -139,8 +128,7 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
     });
   }
 
-  String _monthName(int month, String lang) =>
-      lang == 'ar' ? _monthsAr[month - 1] : _monthsEn[month - 1];
+  String _monthName(int month) => hijriMonthName(context, month);
 
   @override
   Widget build(BuildContext context) {
@@ -160,24 +148,33 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
               title: t(context, 'hijriCalendar'),
               trailing: _todayButton(context),
             ),
-            _monthNavigator(lang),
-            const SizedBox(height: 8),
-            _weekdayHeader(lang),
-            const SizedBox(height: 4),
+            // Everything below the header scrolls together, so short
+            // screens and large text never overflow
             Flexible(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: AnimatedSwitcher(
-                  duration: AppMotion.fast,
-                  switchInCurve: AppMotion.enter,
-                  switchOutCurve: AppMotion.exit,
-                  child: _monthGrid(
-                    key: ValueKey('$_viewYear-$_viewMonth'),
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _monthNavigator(lang),
+                    const SizedBox(height: 8),
+                    _weekdayHeader(lang),
+                    const SizedBox(height: 4),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: AnimatedSwitcher(
+                        duration: AppMotion.fast,
+                        switchInCurve: AppMotion.enter,
+                        switchOutCurve: AppMotion.exit,
+                        child: _monthGrid(
+                          key: ValueKey('$_viewYear-$_viewMonth'),
+                        ),
+                      ),
+                    ),
+                    _selectedFooter(lang),
+                  ],
                 ),
               ),
             ),
-            _selectedFooter(lang),
           ],
         ),
       ),
@@ -185,7 +182,14 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
   }
 
   Widget _todayButton(BuildContext context) {
-    return GestureDetector(
+    return TapTarget(
+      child: Semantics(
+        button: true,
+        label: t(context, 'today'),
+        excludeSemantics: true,
+        onTap: _jumpToToday,
+        child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: _jumpToToday,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
@@ -203,28 +207,27 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
           ),
         ),
       ),
+        ),
+      ),
     );
   }
 
-  Color get _onGradient =>
-      AppTheme.currentAccentGradient.colors.first.computeLuminance() > 0.5
-          ? Colors.black87
-          : Colors.white;
+  Color get _onGradient => AppTheme.currentOnAccentGradient;
 
   Widget _monthNavigator(String lang) {
     final glow = AppTheme.currentActiveGlow;
-    // Material arrow icons don't auto-flip with Directionality, but the Row
-    // order does — so in RTL the "back" buttons sit on the right and must
-    // point right (outward), mirroring the LTR layout.
-    final isRtl = lang == 'ar';
+    // The Row order flips in RTL, so the "back" buttons sit on the right
+    // and must point right (outward). chevron_left/right mirror themselves
+    // (matchTextDirection); the double arrows don't, so swap those by hand.
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
     final yearBackIcon = isRtl
         ? Icons.keyboard_double_arrow_right
         : Icons.keyboard_double_arrow_left;
     final yearFwdIcon = isRtl
         ? Icons.keyboard_double_arrow_left
         : Icons.keyboard_double_arrow_right;
-    final monthBackIcon = isRtl ? Icons.chevron_right : Icons.chevron_left;
-    final monthFwdIcon = isRtl ? Icons.chevron_left : Icons.chevron_right;
+    const monthBackIcon = Icons.chevron_left;
+    const monthFwdIcon = Icons.chevron_right;
     // Gregorian span of the displayed Hijri month, e.g. "Mar – Apr 2026"
     final first = _gregorianFor(_viewYear, _viewMonth, 1);
     final last = _gregorianFor(
@@ -234,62 +237,85 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
         ? fmt.format(first)
         : '${DateFormat('MMM', lang).format(first)} – ${fmt.format(last)}';
 
-    Widget navButton(IconData icon, VoidCallback onTap) {
-      return GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: AppTheme.inactiveBackground,
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: AppTheme.inactiveBorder),
+    // 36dp visual, 48dp touch target (the row is 48dp tall so the
+    // enlarged target fits inside it)
+    Widget navButton(IconData icon, String labelKey, VoidCallback onTap) {
+      final label = t(context, labelKey);
+      return TapTarget(
+        child: Semantics(
+          button: true,
+          label: label,
+          excludeSemantics: true,
+          onTap: onTap,
+          child: Tooltip(
+            message: label,
+            excludeFromSemantics: true,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTap,
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppTheme.inactiveBackground,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: AppTheme.inactiveBorder),
+                ),
+                child: Icon(icon, color: glow, size: 19),
+              ),
+            ),
           ),
-          child: Icon(icon, color: glow, size: 19),
         ),
       );
     }
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Row(
-        children: [
-          navButton(yearBackIcon, () => _shiftYear(-1)),
-          const SizedBox(width: 6),
-          navButton(monthBackIcon, () => _shiftMonth(-1)),
-          Expanded(
-            child: Column(
-              children: [
-                Text(
-                  westernDigits('${_monthName(_viewMonth, lang)} $_viewYear'),
-                  style: TextStyle(
-                    color: AppTheme.currentTextPrimary,
-                    fontSize: 17,
-                    fontWeight: FontWeight.bold,
-                  ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(
+          children: [
+            navButton(yearBackIcon, 'previousYear', () => _shiftYear(-1)),
+            const SizedBox(width: 6),
+            navButton(monthBackIcon, 'previousMonth', () => _shiftMonth(-1)),
+            const SizedBox(width: 4),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  children: [
+                    Text(
+                      westernDigits('${_monthName(_viewMonth)} $_viewYear'),
+                      style: TextStyle(
+                        color: AppTheme.currentTextPrimary,
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      westernDigits(span),
+                      style: TextStyle(
+                        color: AppTheme.currentTextSecondary
+                            .withValues(alpha: 0.7),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
                 ),
-                Text(
-                  westernDigits(span),
-                  style: TextStyle(
-                    color: AppTheme.currentTextSecondary.withValues(alpha: 0.7),
-                    fontSize: 12,
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
-          navButton(monthFwdIcon, () => _shiftMonth(1)),
-          const SizedBox(width: 6),
-          navButton(yearFwdIcon, () => _shiftYear(1)),
-        ],
+            const SizedBox(width: 4),
+            navButton(monthFwdIcon, 'nextMonth', () => _shiftMonth(1)),
+            const SizedBox(width: 6),
+            navButton(yearFwdIcon, 'nextYear', () => _shiftYear(1)),
+          ],
+        ),
       ),
     );
   }
 
   Widget _weekdayHeader(String lang) {
-    final labels = lang == 'ar'
-        ? _weekdaysAr
-        : (lang == 'fr' ? _weekdaysFr : _weekdaysEn);
+    final labels = [for (final key in _weekdayKeys) t(context, key)];
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
@@ -360,11 +386,22 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
     final isFriday = greg.weekday == DateTime.friday;
     final glow = AppTheme.currentActiveGlow;
 
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        setState(() => _selectedDay = day);
-      },
+    void select() {
+      HapticFeedback.selectionClick();
+      setState(() => _selectedDay = day);
+    }
+
+    final lang = AppLocaleProvider.of(context).locale.languageCode;
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: '${formatHijriDate(context, day, _viewMonth, _viewYear)}, '
+          '${westernDigits(DateFormat('EEEE d MMMM yyyy', lang).format(greg))}',
+      excludeSemantics: true,
+      onTap: select,
+      child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: select,
       child: AnimatedContainer(
         duration: AppMotion.fast,
         margin: const EdgeInsets.all(2.5),
@@ -379,8 +416,11 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
               : null,
           boxShadow: isToday ? AppTheme.glowShadow(intensity: 0.5) : null,
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+        // Scale down rather than overflow at large text sizes
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               westernDigits('$day'),
@@ -402,7 +442,9 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
               ),
             ),
           ],
+          ),
         ),
+      ),
       ),
     );
   }
@@ -412,11 +454,12 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
     if (day == null) return const SizedBox(height: 16);
 
     final greg = _gregorianFor(_viewYear, _viewMonth, day);
-    final hijriText = westernDigits(
-      lang == 'ar'
-          ? '‏$day ${_monthName(_viewMonth, lang)} $_viewYear هـ‏'
-          : '$day ${_monthName(_viewMonth, lang)} $_viewYear AH',
-    );
+    final hijriText = lang == 'ar'
+        ? westernDigits(
+            '\u200F$day ${_monthName(_viewMonth)} $_viewYear '
+            '${t(context, 'hijriEraSuffix')}\u200F',
+          )
+        : formatHijriDate(context, day, _viewMonth, _viewYear);
     final gregText =
         westernDigits(DateFormat('EEEE, d MMMM yyyy', lang).format(greg));
 

@@ -2,11 +2,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/localization/app_locale_provider.dart';
+import '../../core/localization/strings.dart';
+import '../../core/localization/western_digits.dart';
 import '../../data/services/rating_service.dart';
 
 class RateAppSheet extends StatefulWidget {
   const RateAppSheet({super.key});
+
+  /// Present the rating sheet.
+  static Future<void> show(BuildContext context) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => const RateAppSheet(),
+    );
+  }
 
   @override
   State<RateAppSheet> createState() => _RateAppSheetState();
@@ -17,7 +29,7 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
   final TextEditingController _commentController = TextEditingController();
   final FocusNode _commentFocusScope = FocusNode();
   
-  bool _isSubmitting = false;
+  final bool _isSubmitting = false;
   bool _isSuccess = false;
 
   late AnimationController _starAnimController;
@@ -101,7 +113,8 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
-    final isArabic = AppLocaleProvider.of(context).isArabic;
+    final maxHeight = MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom;
     // Glassmorphism constraints adapted from other components
     return AnimatedPadding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
@@ -119,8 +132,10 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
             ),
           ],
         ),
+        constraints: BoxConstraints(maxHeight: maxHeight),
         child: SafeArea(
-          child: Padding(
+          top: false,
+          child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20.0),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -138,8 +153,10 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
                 
                 // Title
                 Text(
-                  isArabic ? 'تقييم التطبيق' : 'Rate Salati',
-                  style: const TextStyle(
+                  t(context, 'rateSheetTitle'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppTheme.currentTextPrimary,
                     fontSize: 22,
                     fontWeight: FontWeight.bold,
                   ),
@@ -148,9 +165,7 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
 
                 // Subtitle
                 Text(
-                  isArabic
-                      ? 'أخبرنا برأيك في التطبيق لتساعدنا على تحسينه'
-                      : 'Let us know how you feel about the app to help us improve.',
+                  t(context, 'rateSheetSubtitle'),
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppTheme.currentTextSecondary,
@@ -163,7 +178,11 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
                 AnimatedBuilder(
                   animation: _starAnimController,
                   builder: (context, child) {
-                    return Row(
+                    // Scales down on narrow screens (5 × 56dp > 272dp at 320)
+                    return FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: List.generate(5, (index) {
                         final starValue = index + 1;
@@ -172,13 +191,21 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
                             ? _starScaleAnim.value
                             : (isSelected ? 1.05 : 1.0);
 
-                        return GestureDetector(
+                        return Semantics(
+                          button: true,
+                          selected: starValue == _selectedStars,
+                          label: westernDigits(
+                            tf(context, 'starRatingLabel', {'n': starValue}),
+                          ),
+                          excludeSemantics: true,
+                          child: GestureDetector(
                           onTap: () => _onStarTapped(starValue),
                           behavior: HitTestBehavior.opaque,
                           child: Transform.scale(
                             scale: _isSuccess ? 1.0 : scale, // Reset scale if success
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                              // 40dp star + padding = 56x48 touch target
+                              padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
                               child: AnimatedContainer(
                                 duration: const Duration(milliseconds: 200),
                                 child: Icon(
@@ -191,8 +218,10 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
                               ),
                             ),
                           ),
+                        ),
                         );
                       }),
+                    ),
                     );
                   },
                 ),
@@ -222,9 +251,7 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
                                 minLines: 2,
                                 textInputAction: TextInputAction.done,
                                 decoration: InputDecoration(
-                                  hintText: isArabic
-                                      ? 'أضف تعليقاً (اختياري)'
-                                      : 'Leave an optional comment (max 300 characters)',
+                                  hintText: t(context, 'rateCommentHint'),
                                   hintStyle: TextStyle(
                                     color: AppTheme.currentTextSecondary.withValues(alpha: 0.5),
                                     fontSize: 14,
@@ -233,7 +260,10 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
                                   contentPadding: const EdgeInsets.all(16),
                                   counterText: "", // Hide default counter to make it cleaner
                                 ),
-                                style: const TextStyle(fontSize: 14),
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: AppTheme.currentTextPrimary,
+                                ),
                                 onChanged: (_) {
                                   // Call setState to trigger maxLength rebuild if needed (optional if custom counter)
                                   setState((){});
@@ -242,11 +272,13 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
                             ),
                             // Custom Counter Text
                             Align(
-                              alignment: isArabic ? Alignment.centerLeft : Alignment.centerRight,
+                              alignment: AlignmentDirectional.centerEnd,
                               child: Padding(
                                 padding: const EdgeInsets.only(top: 8.0, right: 4.0, left: 4.0),
                                 child: Text(
-                                  '${_commentController.text.length} / 300',
+                                  westernDigits(
+                                    '${_commentController.text.length} / 300',
+                                  ),
                                   style: TextStyle(
                                     color: _commentController.text.length >= 300
                                         ? Colors.redAccent
@@ -267,8 +299,8 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 300),
                   child: _isSuccess
-                      ? _buildSuccessState(isArabic)
-                      : _buildSubmitState(isArabic),
+                      ? _buildSuccessState()
+                      : _buildSubmitState(),
                 ),
               ],
             ),
@@ -278,7 +310,7 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
     );
   }
 
-  Widget _buildSubmitState(bool isArabic) {
+  Widget _buildSubmitState() {
     return Column(
       key: const ValueKey('submit_state'),
       children: [
@@ -317,18 +349,20 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
               borderRadius: BorderRadius.circular(16),
               child: Center(
                 child: _isSubmitting
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 24,
                         height: 24,
                         child: CircularProgressIndicator(
-                          color: Colors.white,
+                          color: AppTheme.currentOnAccent,
                           strokeWidth: 2.5,
                         ),
                       )
                     : Text(
-                        isArabic ? 'إرسال التقييم' : 'Submit Rating',
+                        t(context, 'submitRating'),
                         style: TextStyle(
-                          color: _selectedStars > 0 ? Colors.white : AppTheme.currentTextSecondary,
+                          color: _selectedStars > 0
+                              ? AppTheme.currentOnAccent
+                              : AppTheme.currentTextSecondary,
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
                         ),
@@ -346,7 +380,7 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           ),
           child: Text(
-            isArabic ? 'ربما لاحقاً' : 'Maybe Later',
+            t(context, 'maybeLater'),
             style: TextStyle(
               color: AppTheme.currentTextSecondary,
               fontWeight: FontWeight.w600,
@@ -357,7 +391,7 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
     );
   }
 
-  Widget _buildSuccessState(bool isArabic) {
+  Widget _buildSuccessState() {
     return Container(
       key: const ValueKey('success_state'),
       width: double.infinity,
@@ -376,7 +410,7 @@ class _RateAppSheetState extends State<RateAppSheet> with SingleTickerProviderSt
           ),
           const SizedBox(height: 12),
           Text(
-            isArabic ? 'شكراً لتقييمك!' : 'Thank you for your feedback!',
+            t(context, 'thanksForFeedback'),
             style: const TextStyle(
               color: Colors.green,
               fontSize: 16,

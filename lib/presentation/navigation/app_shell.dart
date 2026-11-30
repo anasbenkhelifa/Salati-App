@@ -14,7 +14,8 @@ import '../../domain/providers/qibla_provider.dart';
 import '../../core/tour/app_tour_service.dart';
 import '../../core/theme/app_motion.dart';
 import '../../data/services/analytics_service.dart';
-import '../../data/services/hijri_date_service.dart';
+import 'package:flutter/services.dart';
+import '../../domain/providers/hijri_date_provider.dart';
 import '../../data/services/islamic_event_service.dart';
 import '../../data/services/adhan_alarm_service.dart';
 import '../../core/localization/strings.dart';
@@ -64,7 +65,11 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     _pageController = PageController(initialPage: _currentIndex);
     AppShell.activePageController = _pageController;
-    _loadEventTint();
+    // Shared Hijri date: rolls over at midnight / on resume, and the
+    // Ramadan/Eid tint follows it
+    HijriDateProvider.instance.addListener(_updateEventTint);
+    HijriDateProvider.instance.initialize();
+    _updateEventTint();
     // Listen to theme changes
     AppThemeProvider.instance.addListener(_onThemeChange);
     // Listen to prayer data state for tour & rating prompt
@@ -77,21 +82,17 @@ class _AppShellState extends State<AppShell> {
   }
 
   /// Warm the auroras during Ramadan (amber) and Eid (festive gold).
-  Future<void> _loadEventTint() async {
-    try {
-      final hijri =
-          await HijriDateService().getAdjustedHijriDate(DateTime.now());
-      if (hijri == null || !mounted) return;
-      Color? tint;
+  void _updateEventTint() {
+    final hijri = HijriDateProvider.instance.hijriDate;
+    Color? tint;
+    if (hijri != null) {
       if (IslamicEventService.isEid(hijri)) {
         tint = const Color(0xFFFFD27D);
       } else if (IslamicEventService.isRamadan(hijri)) {
         tint = const Color(0xFFFFB347);
       }
-      if (tint != null) setState(() => _eventTint = tint);
-    } catch (_) {
-      // Cosmetic only — ignore failures
     }
+    if (tint != _eventTint && mounted) setState(() => _eventTint = tint);
   }
 
   Future<void> _warmUpShaders() async {
@@ -114,6 +115,7 @@ class _AppShellState extends State<AppShell> {
     AppShell.activeContext = null;
     AppThemeProvider.instance.removeListener(_onThemeChange);
     PrayerTimesApiProvider.instance.removeListener(_onPrayerDataChanged);
+    HijriDateProvider.instance.removeListener(_updateEventTint);
     super.dispose();
   }
 
@@ -186,8 +188,8 @@ class _AppShellState extends State<AppShell> {
                 borderRadius: BorderRadius.circular(12),
                 boxShadow: AppTheme.glowShadow(intensity: 0.5),
               ),
-              child: const Icon(Icons.notifications_active,
-                  color: Colors.white, size: 22),
+              child: Icon(Icons.notifications_active,
+                  color: AppTheme.currentOnAccentGradient, size: 22),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -222,7 +224,7 @@ class _AppShellState extends State<AppShell> {
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.currentActiveGlow,
-              foregroundColor: Colors.white,
+              foregroundColor: AppTheme.currentOnAccent,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),
               ),
@@ -262,45 +264,18 @@ class _AppShellState extends State<AppShell> {
   }
 
   void _showRatingPromptDialog() {
-    final locale = AppLocaleProvider.of(context).locale.languageCode;
-    
-    String title;
-    String content;
-    String laterText;
-    String rateText;
-    
-    switch (locale) {
-      case 'ar':
-        title = 'هل تعجبك صلاتي؟';
-        content = 'إذا أعجبك التطبيق، يرجى تقييمنا! رأيك يساعدنا كثيراً ⭐';
-        laterText = 'لاحقاً';
-        rateText = 'قيّمنا ⭐';
-        break;
-      case 'fr':
-        title = 'Vous aimez Salati ?';
-        content = 'Si vous aimez l\'application, évaluez-nous ! Votre avis nous aide beaucoup ⭐';
-        laterText = 'Plus tard';
-        rateText = 'Évaluer ⭐';
-        break;
-      default:
-        title = 'Enjoying Salati?';
-        content = 'If you like the app, please rate us! Your feedback helps a lot ⭐';
-        laterText = 'Maybe Later';
-        rateText = 'Rate Us ⭐';
-    }
-    
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.currentSurface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: Text(
-          title,
+          t(context, 'ratePromptTitle'),
           style: TextStyle(color: AppTheme.currentTextPrimary, fontWeight: FontWeight.bold),
           textAlign: TextAlign.center,
         ),
         content: Text(
-          content,
+          t(context, 'ratePromptBody'),
           style: TextStyle(color: AppTheme.currentTextSecondary),
           textAlign: TextAlign.center,
         ),
@@ -309,28 +284,23 @@ class _AppShellState extends State<AppShell> {
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: Text(
-              laterText,
+              t(context, 'maybeLater'),
               style: TextStyle(color: AppTheme.currentTextSecondary),
             ),
           ),
           ElevatedButton(
             onPressed: () {
               Navigator.pop(ctx);
-              showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                backgroundColor: Colors.transparent,
-                builder: (context) => const RateAppSheet(),
-              );
+              RateAppSheet.show(context);
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.currentActiveGlow,
-              foregroundColor: Colors.white,
+              foregroundColor: AppTheme.currentOnAccent,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
             ),
             child: Text(
-              rateText,
+              t(context, 'rateUs'),
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
@@ -368,150 +338,194 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    // Calculate bottom padding for content
-    const bottomPadding =
-        FloatingNavBar.navBarHeight + FloatingNavBar.navBarBottomMargin + 8;
+    final media = MediaQuery.of(context);
+    final systemBottom = media.viewPadding.bottom;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final localeDirection = AppLocaleProvider.of(context).textDirection;
+
+    // Pages end above the floating nav bar, which itself floats above the
+    // system navigation bar. The bottom system inset is consumed here (and
+    // removed from the pages' MediaQuery) so the pages' own SafeArea doesn't
+    // count it a second time.
+    final bottomPadding = FloatingNavBar.navBarHeight +
+        FloatingNavBar.navBarBottomMargin +
+        8 +
+        systemBottom;
 
     // Keep a reference to a persistent, mounted context for tour replay
     AppShell.activeContext = context;
 
-    return PopScope(
-      canPop: !AppTourService.isRunning,
-      child: Scaffold(
-        // AnimatedContainer lerps the gradient, so switching themes
-        // crossfades the whole background instead of snapping
-        body: AnimatedContainer(
-          duration: const Duration(milliseconds: 700),
-          curve: Curves.easeInOut,
-          decoration: BoxDecoration(
-            gradient: AppTheme.currentBackgroundGradient,
-          ),
-          child: Stack(
-            children: [
-              // 0a. Special theme's pattern image. ImageFiltered over a
-              // STATIC child is blurred once and cached by the raster cache
-              // — unlike the old screen-wide BackdropFilter, which re-blurred
-              // every frame because the living background animates beneath it.
-              if (AppTheme.currentBackgroundImage != null)
-                Positioned.fill(
-                  child: RepaintBoundary(
-                    child: ImageFiltered(
-                      imageFilter: ui.ImageFilter.blur(sigmaX: 3, sigmaY: 3),
-                      child: Image.asset(
-                        'assets/images/islamic_bg_pattern_special.webp',
-                        fit: BoxFit.cover,
-                        opacity: const AlwaysStoppedAnimation(0.65),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: AppTheme.systemOverlayStyle,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: AppTourService.running,
+        builder: (context, tourRunning, _) => PopScope(
+          canPop: !tourRunning,
+          child: Scaffold(
+            // The keyboard must not resize the shell: that would re-bake the
+            // living background and squash every page. Sheets with text
+            // fields pad themselves by the keyboard inset instead.
+            resizeToAvoidBottomInset: false,
+            // AnimatedContainer lerps the gradient, so switching themes
+            // crossfades the whole background instead of snapping
+            body: AnimatedContainer(
+              duration: const Duration(milliseconds: 700),
+              curve: Curves.easeInOut,
+              decoration: BoxDecoration(
+                gradient: AppTheme.currentBackgroundGradient,
+              ),
+              child: Stack(
+                children: [
+                  // 0a. Special theme's pattern image. ImageFiltered over a
+                  // STATIC child is blurred once and cached by the raster
+                  // cache — unlike a screen-wide BackdropFilter, which would
+                  // re-blur every frame because the living background
+                  // animates beneath it.
+                  if (AppTheme.currentBackgroundImage != null)
+                    Positioned.fill(
+                      child: RepaintBoundary(
+                        child: ImageFiltered(
+                          imageFilter:
+                              ui.ImageFilter.blur(sigmaX: 3, sigmaY: 3),
+                          child: Image.asset(
+                            'assets/images/islamic_bg_pattern_special.webp',
+                            fit: BoxFit.cover,
+                            opacity: const AlwaysStoppedAnimation(0.65),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // 0b. Living background: drifting rosette pattern + aurora
+                  // glows. The pattern's softening is baked into its cached
+                  // image, so NO global BackdropFilter is needed above it.
+                  Positioned.fill(
+                    child: LivingBackground(
+                      pageController: _pageController,
+                      eventTint: _eventTint,
+                    ),
+                  ),
+
+                  // 2. Sliding content layer — translucent glass only, no
+                  // BackdropFilter inside
+                  Padding(
+                    padding: EdgeInsets.only(bottom: bottomPadding),
+                    child: MediaQuery.removePadding(
+                      context: context,
+                      removeBottom: true,
+                      child: Directionality(
+                        // The PageView itself stays LTR so the physical
+                        // page order (Qibla, Home, Prayer, Settings) matches
+                        // the LTR nav bar in every language; each page
+                        // re-applies the locale direction in _buildPage.
+                        textDirection: TextDirection.ltr,
+                        child: GlassStyle(
+                          isBlurLayer: false,
+                          isContentLayer: true,
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 600),
+                              child: PageView.builder(
+                                controller: _pageController,
+                                // Pre-build adjacent pages so the FIRST swipe
+                                // after launch doesn't stutter building a
+                                // screen mid-drag
+                                allowImplicitScrolling: true,
+                                physics: tourRunning
+                                    ? const NeverScrollableScrollPhysics()
+                                    : const ClampingScrollPhysics(),
+                                onPageChanged: _onPageChanged,
+                                itemCount: _pages.length,
+                                itemBuilder: (context, index) => _buildPage(
+                                  index,
+                                  localeDirection,
+                                  reduceMotion,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
+                  // Floating nav bar - synced with PageView
+                  FloatingNavBar(
+                    currentIndex: _currentIndex,
+                    onTap: _onNavTapped,
+                  ),
 
-              // 0b. Living background: drifting rosette pattern + aurora
-              // glows. The pattern's softening is baked into its cached
-              // image, so NO global BackdropFilter is needed above it —
-              // that filter used to re-blur the whole screen every frame.
-              Positioned.fill(
-                child: LivingBackground(
-                  pageController: _pageController,
-                  eventTint: _eventTint,
-                ),
-              ),
-
-              // 2. Sliding Content Layer - just colored boxes, NO BackdropFilter inside
-              Padding(
-                padding: const EdgeInsets.only(bottom: bottomPadding),
-                child: Directionality(
-                  textDirection:
-                      TextDirection.ltr, // Always LTR for natural swipe feel
-                  child: GlassStyle(
-                    isBlurLayer: false, // Tell all glass containers to NOT render their blur
-                    isContentLayer: true,
-                    // Layer 1: Swipeable Main Content with Responsive Constraint
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 600),
-                        child: PageView.builder(
-                          controller: _pageController,
-                          // Pre-build adjacent pages so the FIRST swipe after
-                          // launch doesn't stutter building a screen mid-drag
-                          allowImplicitScrolling: true,
-                          physics: AppTourService.isRunning
-                              ? const NeverScrollableScrollPhysics() // Disable swipe during tour
-                              : const ClampingScrollPhysics(),       // Prevents overscroll glow issues
-                          onPageChanged: _onPageChanged,
-                          itemCount: _pages.length,
-                          // Pages scale down + fade slightly as they leave
-                          // center, giving the swipe a layered depth feel.
-                          // Transform/opacity only — children stay stable.
-                          itemBuilder: (context, index) {
-                            return AnimatedBuilder(
-                              animation: _pageController,
-                              builder: (context, child) {
-                                double delta = 0;
-                                if (_pageController.hasClients &&
-                                    _pageController
-                                        .position.haveDimensions) {
-                                  delta = ((_pageController.page ??
-                                              _currentIndex.toDouble()) -
-                                          index)
-                                      .abs()
-                                      .clamp(0.0, 1.0);
-                                }
-                                return Opacity(
-                                  opacity: 1.0 - 0.35 * delta,
+                  // Startup reveal: a veil matching the background that
+                  // fades and zooms away right after launch (skipped when
+                  // the system asks for reduced motion).
+                  if (!_startupRevealDone && !reduceMotion)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0, end: 1),
+                          duration: const Duration(milliseconds: 900),
+                          curve: AppMotion.enter,
+                          onEnd: () =>
+                              setState(() => _startupRevealDone = true),
+                          builder: (context, v, _) {
+                            return Opacity(
+                              opacity: 1 - v,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  gradient: AppTheme.currentBackgroundGradient,
+                                ),
+                                child: Center(
                                   child: Transform.scale(
-                                    scale: 1.0 - 0.06 * delta,
-                                    child: child,
+                                    scale: 1 + 0.6 * v,
+                                    child: const SalatiLogo(
+                                      size: 96,
+                                      glow: true,
+                                    ),
                                   ),
-                                );
-                              },
-                              child: _pages[index],
+                                ),
+                              ),
                             );
                           },
                         ),
                       ),
                     ),
-                  ),
-                ),
+                ],
               ),
-              // Floating nav bar - synced with PageView
-              FloatingNavBar(currentIndex: _currentIndex, onTap: _onNavTapped),
-
-              // Startup reveal: a veil matching the background that fades
-              // and zooms away right after launch — a soft landing instead
-              // of content popping in.
-              if (!_startupRevealDone)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween(begin: 0, end: 1),
-                      duration: const Duration(milliseconds: 900),
-                      curve: AppMotion.enter,
-                      onEnd: () =>
-                          setState(() => _startupRevealDone = true),
-                      builder: (context, v, _) {
-                        return Opacity(
-                          opacity: 1 - v,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              gradient: AppTheme.currentBackgroundGradient,
-                            ),
-                            child: Center(
-                              child: Transform.scale(
-                                scale: 1 + 0.6 * v,
-                                child: const SalatiLogo(size: 96, glow: true),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  /// One page of the PageView: locale text direction, ticking only while
+  /// on screen, and a subtle depth effect while swiping. The widget
+  /// structure never changes between frames (only values do), so pages
+  /// keep their state.
+  Widget _buildPage(int index, TextDirection direction, bool reduceMotion) {
+    return AnimatedBuilder(
+      animation: _pageController,
+      builder: (context, child) {
+        double delta = index == _currentIndex ? 0.0 : 1.0;
+        if (_pageController.hasClients &&
+            _pageController.position.haveDimensions) {
+          delta = ((_pageController.page ?? _currentIndex.toDouble()) - index)
+              .abs()
+              .clamp(0.0, 1.0);
+        }
+        // Off-screen (kept-alive) pages pause their clocks and animations.
+        final visible = delta < 0.999;
+        final depth = reduceMotion ? 0.0 : delta;
+        // Pages scale down + fade slightly as they leave center, giving the
+        // swipe a layered depth feel. Transform/opacity only.
+        return Opacity(
+          opacity: 1.0 - 0.35 * depth,
+          child: Transform.scale(
+            scale: 1.0 - 0.06 * depth,
+            child: TickerMode(enabled: visible, child: child!),
+          ),
+        );
+      },
+      child: Directionality(textDirection: direction, child: _pages[index]),
     );
   }
 }

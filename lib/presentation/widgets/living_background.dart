@@ -37,6 +37,7 @@ class _LivingBackgroundState extends State<LivingBackground>
   late final _ThrottledListenable _ambient;
 
   ui.Image? _latticeImage;
+  bool _reduceMotion = false;
   Size? _bakedSize;
   Color? _bakedLineColor;
   bool _baking = false;
@@ -51,6 +52,21 @@ class _LivingBackgroundState extends State<LivingBackground>
     // skips 3 of every 4 ambient repaints.
     _ambient = _ThrottledListenable(_controller, targetFps: 30);
     AppThemeProvider.instance.addListener(_onThemeChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduce motion (system "Remove animations"): freeze the drift and the
+    // swipe parallax; the auroras and rosettes stay, just still.
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    if (reduce == _reduceMotion && _controller.isAnimating != reduce) return;
+    _reduceMotion = reduce;
+    if (reduce) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override
@@ -133,10 +149,11 @@ class _LivingBackgroundState extends State<LivingBackground>
 
   @override
   Widget build(BuildContext context) {
+    final pageController = _reduceMotion ? null : widget.pageController;
     final repaint =
-        widget.pageController == null
+        pageController == null
             ? _ambient as Listenable
-            : Listenable.merge([_ambient, widget.pageController!]);
+            : Listenable.merge([_ambient, pageController]);
 
     return RepaintBoundary(
       child: LayoutBuilder(
@@ -149,7 +166,7 @@ class _LivingBackgroundState extends State<LivingBackground>
           return CustomPaint(
             painter: _LivingBackgroundPainter(
               animation: _controller,
-              pageController: widget.pageController,
+              pageController: pageController,
               eventTint: widget.eventTint,
               latticeImage: _latticeImage,
               repaint: repaint,

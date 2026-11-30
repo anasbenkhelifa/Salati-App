@@ -7,6 +7,8 @@ import 'package:tutorial_coach_mark/tutorial_coach_mark.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/localization/app_locale_provider.dart';
+import '../../core/localization/strings.dart';
+import '../../core/localization/western_digits.dart';
 import '../../domain/providers/prayer_times_api_provider.dart';
 import '../../presentation/screens/controls_screen.dart';
 import '../../presentation/widgets/hijri_calendar_sheet.dart';
@@ -22,7 +24,9 @@ import 'tour_key_registry.dart';
 /// celebratory completion overlay.
 class AppTourService {
   static const _prefKey = 'tour_completed';
-  static bool _isRunning = false;
+  /// Whether the tour is active. A listenable so AppShell can re-enable
+  /// page swiping (and back navigation) the moment it finishes or is skipped.
+  static final ValueNotifier<bool> running = ValueNotifier<bool>(false);
 
   /// Total spotlight steps (for the progress dots).
   static const int _totalSteps = 10;
@@ -32,7 +36,7 @@ class AppTourService {
     BuildContext context,
     Future<void> Function(BuildContext) open,
   ) async {
-    if (!context.mounted || !_isRunning) return;
+    if (!context.mounted || !running.value) return;
     open(context); // not awaited — we close it ourselves
     await Future.delayed(const Duration(milliseconds: 2800));
     if (context.mounted && Navigator.of(context).canPop()) {
@@ -42,7 +46,7 @@ class AppTourService {
   }
 
   /// Whether the tour is currently active (used by AppShell for PopScope).
-  static bool get isRunning => _isRunning;
+  static bool get isRunning => running.value;
 
   /// Show the tour only if the user hasn't completed it before.
   static Future<void> showTourIfFirstTime(
@@ -124,23 +128,11 @@ class AppTourService {
     await Future.delayed(const Duration(milliseconds: 500));
   }
 
-  /// Get localized text for 3 languages
-  static String _l(
-    String lang, {
-    required String ar,
-    required String fr,
-    required String en,
-  }) {
-    if (lang == 'ar') return ar;
-    if (lang == 'fr') return fr;
-    return en;
-  }
-
   static Future<void> _showTour(
     BuildContext context,
     PageController pageController,
   ) async {
-    _isRunning = true;
+    running.value = true;
     final keys = TourKeyRegistry.instance;
     final lang = AppLocaleProvider.of(context).locale.languageCode;
 
@@ -148,14 +140,14 @@ class AppTourService {
     final startTour = await _showIntro(context, lang);
     if (!startTour || !context.mounted) {
       await _markCompleted();
-      _isRunning = false;
+      running.value = false;
       return;
     }
 
     // ── Step 1: Qibla Compass ──
     await _navigateToPage(pageController, 0);
-    if (!context.mounted || !_isRunning) {
-      _isRunning = false;
+    if (!context.mounted || !running.value) {
+      running.value = false;
       return;
     }
 
@@ -164,27 +156,16 @@ class AppTourService {
       key: keys.compassDialKey,
       stepIndex: 0,
       icon: Icons.explore,
-      title: _l(
-        lang,
-        ar: 'بوصلة القبلة',
-        fr: 'Boussole Qibla',
-        en: 'Qibla Compass',
-      ),
-      description: _l(
-        lang,
-        ar: 'وجّه هاتفك للعثور على اتجاه مكة. يهتز الهاتف عند المحاذاة.',
-        fr:
-            'Orientez votre téléphone vers La Mecque. Il vibre quand il est aligné.',
-        en: 'Point your phone to find Mecca. It vibrates when aligned.',
-      ),
+      title: tLang(lang, 'tourQiblaTitle'),
+      description: tLang(lang, 'tourQiblaBody'),
       contentAlign: ContentAlign.bottom,
       lang: lang,
     );
 
     // ── Step 2: Home Dashboard ──
     await _navigateToPage(pageController, 1);
-    if (!context.mounted || !_isRunning) {
-      _isRunning = false;
+    if (!context.mounted || !running.value) {
+      running.value = false;
       return;
     }
 
@@ -193,25 +174,15 @@ class AppTourService {
       key: keys.prayerDashboardKey,
       stepIndex: 1,
       icon: Icons.access_time_filled,
-      title: _l(
-        lang,
-        ar: 'لوحة الصلاة',
-        fr: 'Tableau de Prière',
-        en: 'Prayer Dashboard',
-      ),
-      description: _l(
-        lang,
-        ar: 'يعرض الصلاة القادمة والعد التنازلي الحي لها.',
-        fr: 'Affiche la prochaine prière et un compte à rebours en direct.',
-        en: 'Shows the next prayer and a live countdown.',
-      ),
+      title: tLang(lang, 'tourDashboardTitle'),
+      description: tLang(lang, 'tourDashboardBody'),
       contentAlign: ContentAlign.top,
       lang: lang,
     );
 
     // ── Step 3: Hijri Calendar chip ──
-    if (!context.mounted || !_isRunning) {
-      _isRunning = false;
+    if (!context.mounted || !running.value) {
+      running.value = false;
       return;
     }
 
@@ -220,31 +191,23 @@ class AppTourService {
       key: keys.hijriChipKey,
       stepIndex: 2,
       icon: Icons.calendar_month,
-      title: _l(
-        lang,
-        ar: 'التقويم الهجري',
-        fr: 'Calendrier hégirien',
-        en: 'Hijri Calendar',
-      ),
-      description: _l(
-        lang,
-        ar: 'اضغط على شارة التاريخ لفتح تقويم هجري كامل مع التاريخ الميلادي المقابل.',
-        fr:
-            'Touchez la date pour ouvrir un calendrier hégirien complet avec les équivalents grégoriens.',
-        en:
-            'Tap the date chip to open a full Hijri calendar with Gregorian equivalents.',
-      ),
+      title: tLang(lang, 'tourHijriTitle'),
+      description: tLang(lang, 'tourHijriBody'),
       contentAlign: ContentAlign.bottom,
       lang: lang,
     );
 
     // Show the calendar itself for a moment
+    if (!context.mounted) {
+      running.value = false;
+      return;
+    }
     await _demoSheet(context, (c) => HijriCalendarSheet.show(c));
 
     // ── Step 4: Location Header ──
     await _navigateToPage(pageController, 2);
-    if (!context.mounted || !_isRunning) {
-      _isRunning = false;
+    if (!context.mounted || !running.value) {
+      running.value = false;
       return;
     }
 
@@ -253,22 +216,15 @@ class AppTourService {
       key: keys.locationHeaderKey,
       stepIndex: 3,
       icon: Icons.location_on,
-      title: _l(lang, ar: 'الموقع', fr: 'Votre Position', en: 'Your Location'),
-      description: _l(
-        lang,
-        ar: 'اضغط للبحث عن أي مدينة يدوياً، أو اضغط أيقونة GPS للتحديد التلقائي.',
-        fr:
-            'Appuyez pour chercher une ville ou utilisez le GPS pour la détection auto.',
-        en:
-            'Tap to search any city manually, or press the GPS icon to auto-detect.',
-      ),
+      title: tLang(lang, 'tourLocationTitle'),
+      description: tLang(lang, 'tourLocationBody'),
       contentAlign: ContentAlign.bottom,
       lang: lang,
     );
 
     // ── Step 4: Alert Mode Toggle ──
-    if (!context.mounted || !_isRunning) {
-      _isRunning = false;
+    if (!context.mounted || !running.value) {
+      running.value = false;
       return;
     }
 
@@ -277,25 +233,15 @@ class AppTourService {
       key: keys.prayerAlertModeKey,
       stepIndex: 4,
       icon: Icons.notifications_active,
-      title: _l(
-        lang,
-        ar: 'وضع التنبيه',
-        fr: 'Mode d\'Alerte',
-        en: 'Alert Mode',
-      ),
-      description: _l(
-        lang,
-        ar: 'اضغط هنا للتبديل بين صوت / اهتزاز / صامت لكل صلاة.',
-        fr: 'Appuyez pour basculer entre Son / Vibration / Silencieux.',
-        en: 'Tap here to toggle Sound / Vibrate / Silent for each prayer.',
-      ),
+      title: tLang(lang, 'tourAlertTitle'),
+      description: tLang(lang, 'tourAlertBody'),
       contentAlign: ContentAlign.bottom,
       lang: lang,
     );
 
     // ── Step 5: Custom Adhan Selection ──
-    if (!context.mounted || !_isRunning) {
-      _isRunning = false;
+    if (!context.mounted || !running.value) {
+      running.value = false;
       return;
     }
 
@@ -304,25 +250,15 @@ class AppTourService {
       key: keys.prayerCardKey,
       stepIndex: 5,
       icon: Icons.music_note,
-      title: _l(
-        lang,
-        ar: 'أذان مخصص',
-        fr: 'Adhan Personnalisé',
-        en: 'Custom Adhan',
-      ),
-      description: _l(
-        lang,
-        ar: 'اضغط على أي صلاة لاختيار صوت أذان مخصص لها.',
-        fr: 'Appuyez sur une prière pour choisir un son d\'Adhan personnalisé.',
-        en: 'Tap any prayer to pick a custom Adhan sound for it.',
-      ),
+      title: tLang(lang, 'tourAdhanTitle'),
+      description: tLang(lang, 'tourAdhanBody'),
       contentAlign: ContentAlign.bottom,
       lang: lang,
     );
 
     // ── Step 7: Prayer Journal ──
-    if (!context.mounted || !_isRunning) {
-      _isRunning = false;
+    if (!context.mounted || !running.value) {
+      running.value = false;
       return;
     }
 
@@ -331,32 +267,23 @@ class AppTourService {
       key: keys.journalIconKey,
       stepIndex: 6,
       icon: Icons.spa,
-      title: _l(
-        lang,
-        ar: 'سجل الصلاة',
-        fr: 'Journal de prière',
-        en: 'Prayer Journal',
-      ),
-      description: _l(
-        lang,
-        ar:
-            'علّم الصلوات التي أديتها، وتابع إحصاءاتك الأسبوعية وأيامك المتواصلة.',
-        fr:
-            'Cochez vos prières accomplies et suivez vos statistiques et votre série de jours.',
-        en:
-            'Mark the prayers you\'ve prayed and follow your weekly stats and streak.',
-      ),
+      title: tLang(lang, 'tourJournalTitle'),
+      description: tLang(lang, 'tourJournalBody'),
       contentAlign: ContentAlign.bottom,
       lang: lang,
     );
 
     // Show the journal itself for a moment
+    if (!context.mounted) {
+      running.value = false;
+      return;
+    }
     await _demoSheet(context, (c) => PrayerLogSheet.show(c));
 
     // ── Step 8: Controls Tile ──
     await _navigateToPage(pageController, 3);
-    if (!context.mounted || !_isRunning) {
-      _isRunning = false;
+    if (!context.mounted || !running.value) {
+      running.value = false;
       return;
     }
 
@@ -365,20 +292,15 @@ class AppTourService {
       key: keys.controlsTileKey,
       stepIndex: 7,
       icon: Icons.tune,
-      title: _l(lang, ar: 'لوحة التحكم', fr: 'Contrôles', en: 'Controls'),
-      description: _l(
-        lang,
-        ar: 'افتح لتعديل الإشعارات، الاهتزاز، وإعدادات أخرى.',
-        fr: 'Ouvrez pour ajuster les notifications, vibrations, et plus.',
-        en: 'Open to adjust notifications, haptics, and more.',
-      ),
+      title: tLang(lang, 'tourControlsTitle'),
+      description: tLang(lang, 'tourControlsBody'),
       contentAlign: ContentAlign.bottom,
       lang: lang,
     );
 
     // ── Step 7: Theme Picker (push INTO Controls screen) ──
-    if (!context.mounted || !_isRunning) {
-      _isRunning = false;
+    if (!context.mounted || !running.value) {
+      running.value = false;
       return;
     }
 
@@ -389,8 +311,8 @@ class AppTourService {
     // Wait for the route to fully animate and build
     await Future.delayed(const Duration(milliseconds: 800));
 
-    if (!context.mounted || !_isRunning) {
-      _isRunning = false;
+    if (!context.mounted || !running.value) {
+      running.value = false;
       return;
     }
     await _showSingleStep(
@@ -398,13 +320,8 @@ class AppTourService {
       key: keys.themeTileKey,
       stepIndex: 8,
       icon: Icons.palette,
-      title: _l(lang, ar: 'المظهر', fr: 'Thème', en: 'App Theme'),
-      description: _l(
-        lang,
-        ar: 'اختر بين الوضع الليلي، الفاتح، الإسلامي، أو الإصدار الخاص.',
-        fr: 'Choisissez entre Nuit, Clair, Islamique Bleu ou Vert.',
-        en: 'Choose Night, Light, Islamic Blue, or Islamic Green.',
-      ),
+      title: tLang(lang, 'tourThemeTitle'),
+      description: tLang(lang, 'tourThemeBody'),
       // The theme tile sits low on the Controls screen — placing the card
       // below it pushed it half off-screen; above keeps it fully visible
       contentAlign: ContentAlign.top,
@@ -418,8 +335,8 @@ class AppTourService {
     }
 
     // ── Step 8: Language Tile ──
-    if (!context.mounted || !_isRunning) {
-      _isRunning = false;
+    if (!context.mounted || !running.value) {
+      running.value = false;
       return;
     }
 
@@ -428,13 +345,8 @@ class AppTourService {
       key: keys.languageTileKey,
       stepIndex: 9,
       icon: Icons.translate,
-      title: _l(lang, ar: 'اللغة', fr: 'Langue', en: 'Language'),
-      description: _l(
-        lang,
-        ar: 'بدّل بين العربية والفرنسية والإنجليزية فوراً.',
-        fr: 'Basculez entre l\'arabe, le français et l\'anglais instantanément.',
-        en: 'Switch between Arabic, French, and English instantly.',
-      ),
+      title: tLang(lang, 'tourLanguageTitle'),
+      description: tLang(lang, 'tourLanguageBody'),
       contentAlign: ContentAlign.bottom,
       lang: lang,
     );
@@ -442,7 +354,7 @@ class AppTourService {
     // Tour complete — navigate back to Home, celebrate, and persist
     await _navigateToPage(pageController, 1);
     await _markCompleted();
-    _isRunning = false;
+    running.value = false;
 
     if (context.mounted) {
       await _showOutro(context, lang);
@@ -472,25 +384,10 @@ class AppTourService {
           lang: lang,
           icon: Icons.mosque,
           iconWidget: const Center(child: SalatiLogo(size: 46)),
-          title: _l(
-            lang,
-            ar: 'مرحباً بك في صلاتي',
-            fr: 'Bienvenue sur Salati',
-            en: 'Welcome to Salati',
-          ),
-          message: _l(
-            lang,
-            ar: 'جولة سريعة على أهم الميزات — أقل من دقيقة.',
-            fr: 'Un tour rapide des fonctions clés — moins d\'une minute.',
-            en: 'A quick tour of the key features — under a minute.',
-          ),
-          primaryLabel: _l(
-            lang,
-            ar: 'ابدأ الجولة',
-            fr: 'Commencer',
-            en: 'Start Tour',
-          ),
-          secondaryLabel: _l(lang, ar: 'تخطي', fr: 'Passer', en: 'Skip'),
+          title: tLang(lang, 'tourWelcomeTitle'),
+          message: tLang(lang, 'tourWelcomeBody'),
+          primaryLabel: tLang(lang, 'tourStart'),
+          secondaryLabel: tLang(lang, 'skipTour'),
           onPrimary: () => Navigator.of(dialogContext).pop(true),
           onSecondary: () => Navigator.of(dialogContext).pop(false),
         );
@@ -525,18 +422,8 @@ class AppTourService {
         return _OverlayCard(
           lang: lang,
           icon: Icons.check_circle,
-          title: _l(
-            lang,
-            ar: '✨ أنت جاهز الآن',
-            fr: '✨ Vous êtes prêt',
-            en: '✨ You\'re all set',
-          ),
-          message: _l(
-            lang,
-            ar: 'يمكنك إعادة الجولة في أي وقت من الإعدادات.',
-            fr: 'Vous pouvez revoir le tour à tout moment depuis Réglages.',
-            en: 'You can replay the tour anytime from Settings.',
-          ),
+          title: tLang(lang, 'tourDoneTitle'),
+          message: tLang(lang, 'tourDoneBody'),
         );
       },
     );
@@ -565,7 +452,7 @@ class AppTourService {
         TargetFocus(
           identify: key.toString(),
           keyTarget: key,
-          alignSkip: Alignment.topRight,
+          alignSkip: AlignmentDirectional.topEnd,
           enableOverlayTab: true,
           enableTargetTab: true,
           shape: ShapeLightFocus.RRect,
@@ -593,17 +480,17 @@ class AppTourService {
       focusAnimationDuration: const Duration(milliseconds: 500),
       pulseAnimationDuration: const Duration(milliseconds: 1100),
       hideSkip: false,
-      textSkip: _l(lang, ar: 'تخطي', fr: 'Passer', en: 'Skip'),
+      textSkip: tLang(lang, 'skipTour'),
       textStyleSkip: TextStyle(
         color: Colors.white.withValues(alpha: 0.85),
         fontSize: 15,
         fontWeight: FontWeight.w600,
         decoration: TextDecoration.none,
       ),
-      alignSkip: Alignment.topRight,
+      alignSkip: AlignmentDirectional.topEnd,
       onSkip: () {
         _markCompleted();
-        _isRunning = false;
+        running.value = false;
         if (!completer.isCompleted) completer.complete();
         return true;
       },
@@ -636,13 +523,10 @@ class AppTourService {
   }) {
     final glow = AppTheme.currentActiveGlow;
     final gradient = AppTheme.currentAccentGradient;
-    final onGradient =
-        gradient.colors.first.computeLuminance() > 0.5
-            ? Colors.black87
-            : Colors.white;
+    final onGradient = AppTheme.currentOnAccentGradient;
     final nextLabel = stepIndex == _totalSteps - 1
-        ? _l(lang, ar: 'إنهاء', fr: 'Terminer', en: 'Finish')
-        : _l(lang, ar: 'التالي', fr: 'Suivant', en: 'Next');
+        ? tLang(lang, 'tourFinish')
+        : tLang(lang, 'tourNext');
 
     return Directionality(
       textDirection: lang == 'ar' ? TextDirection.rtl : TextDirection.ltr,
@@ -693,11 +577,10 @@ class AppTourService {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                _l(
-                                  lang,
-                                  ar: 'خطوة ${stepIndex + 1} من $_totalSteps',
-                                  fr: 'Étape ${stepIndex + 1} sur $_totalSteps',
-                                  en: 'Step ${stepIndex + 1} of $_totalSteps',
+                                westernDigits(
+                                  tLang(lang, 'tourStep')
+                                      .replaceAll('{step}', '${stepIndex + 1}')
+                                      .replaceAll('{total}', '$_totalSteps'),
                                 ),
                                 style: TextStyle(
                                   color: glow,
@@ -755,6 +638,7 @@ class AppTourService {
                         }),
                         const Spacer(),
                         GestureDetector(
+                          behavior: HitTestBehavior.opaque,
                           onTap: () {
                             HapticFeedback.selectionClick();
                             onNext();
@@ -782,10 +666,9 @@ class AppTourService {
                                   ),
                                 ),
                                 const SizedBox(width: 5),
+                                // Auto-mirrors in RTL (matchTextDirection)
                                 Icon(
-                                  lang == 'ar'
-                                      ? Icons.arrow_back_rounded
-                                      : Icons.arrow_forward_rounded,
+                                  Icons.arrow_forward_rounded,
                                   color: onGradient,
                                   size: 16,
                                 ),
@@ -834,9 +717,7 @@ class _OverlayCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final glow = AppTheme.currentActiveGlow;
     final gradient = AppTheme.currentAccentGradient;
-    final onGradient = gradient.colors.first.computeLuminance() > 0.5
-        ? Colors.black87
-        : Colors.white;
+    final onGradient = AppTheme.currentOnAccentGradient;
 
     return Directionality(
       textDirection: lang == 'ar' ? TextDirection.rtl : TextDirection.ltr,

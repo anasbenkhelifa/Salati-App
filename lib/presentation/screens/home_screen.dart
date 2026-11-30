@@ -1,20 +1,19 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/tour/tour_key_registry.dart';
 import '../../core/localization/strings.dart';
 import '../../core/localization/western_digits.dart';
-import '../../core/localization/app_locale_provider.dart';
+import '../../core/localization/prayer_clock.dart';
 import '../../domain/providers/hijri_date_provider.dart';
 import '../../domain/providers/prayer_times_api_provider.dart';
 import '../../data/services/prayer_times_api_service.dart';
-import '../widgets/apple_glass_card.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/crescent_loader.dart';
 import '../widgets/location_picker_sheet.dart';
 import '../widgets/pressable_scale.dart';
 import '../widgets/hijri_calendar_sheet.dart';
+import '../widgets/second_clock.dart';
 import '../../data/services/bilingual_location_service.dart';
 import '../../data/services/prayer_schedule.dart';
 import 'package:provider/provider.dart';
@@ -27,10 +26,9 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
-  late Timer _timer;
-  DateTime _now = DateTime.now();
-  final HijriDateProvider _hijriProvider = HijriDateProvider();
+class _HomeScreenState extends State<HomeScreen>
+    with SecondClockMixin<HomeScreen> {
+  final HijriDateProvider _hijriProvider = HijriDateProvider.instance;
   late final PrayerTimesApiProvider _prayerProvider;
 
   // Grace window: 30 minutes after a prayer
@@ -41,15 +39,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    // Update every second for analog clock second hand + prayer countdown
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        setState(() {
-          _now = DateTime.now();
-        });
-      }
-    });
-    // Initialize providers
+    // Only the clock widgets listen to [clock]; the screen itself rebuilds
+    // only when prayer data or the Hijri date change.
     _prayerProvider = context.read<PrayerTimesApiProvider>();
     _initProviders();
   }
@@ -59,19 +50,15 @@ class _HomeScreenState extends State<HomeScreen> {
     _hijriProvider.addListener(_onUpdate);
     _prayerProvider.addListener(_onUpdate);
 
-    // Then initialize - providers will notifyListeners when data is loaded
+    // Shared instance: loads once, then rolls over at midnight / on resume
     _hijriProvider.initialize();
 
-    // PrayerTimesApiProvider is already initialized centrally in main.dart
-    // Just handle UI state retry if needed.
-
-    // If prayer data is still null after first init, the cache might not have been ready.
-    // Wait a bit and try again (handles first start timing issue)
+    // PrayerTimesApiProvider is already initialized centrally in main.dart.
+    // If prayer data is still null after first init, the cache might not
+    // have been ready: wait a bit and try again (first start timing issue).
     if (_prayerProvider.response == null && mounted) {
-      debugPrint('[HomeScreen] Prayer response null, retrying in 2s...');
       await Future.delayed(const Duration(seconds: 2));
       if (_prayerProvider.response == null && mounted) {
-        debugPrint('[HomeScreen] Still null, reloading from cache...');
         await _prayerProvider.reloadFromCache();
         if (mounted) setState(() {});
       }
@@ -84,7 +71,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
-    _timer.cancel();
     _hijriProvider.removeListener(_onUpdate);
     _prayerProvider.removeListener(_onUpdate);
     super.dispose();
@@ -125,130 +111,180 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildMainPanel(BuildContext context) {
-    final localeController = AppLocaleProvider.of(context);
-    final isArabic = localeController.locale.languageCode == 'ar';
-
-    // Calculate time components for the header (digital clock)
-    final hour12 =
-        _now.hour > 12 ? _now.hour - 12 : (_now.hour == 0 ? 12 : _now.hour);
-    final hourStr = westernDigits(hour12.toString());
-    final minuteStr = westernDigits(_now.minute.toString().padLeft(2, '0'));
-    final period =
-        _now.hour >= 12 ? (isArabic ? 'م' : 'PM') : (isArabic ? 'ص' : 'AM');
-
-    final hijriDate = _hijriProvider.getFormattedDate(isArabic);
-    final dateStr = westernDigits(hijriDate);
-
     return GlassContainer(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
       borderRadius: 32,
-      child: Column(
-        children: [
-          // Row 1: Digital Time and Hijri Date at the top of the dashboard
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.start,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Row 1: digital time and Hijri date. Both sides may shrink
+          // (FittedBox / ellipsis) instead of overflowing on narrow screens,
+          // with large fonts, or with long French/Arabic month names.
+          final header = Row(
             children: [
-              // Digital Time
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text(
-                    '$hourStr:$minuteStr',
-                    style: AppTheme.displayDigits(fontSize: 32, letterSpacing: 1),
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    period,
-                    style: TextStyle(
-                      color: AppTheme.currentTextPrimary.withValues(alpha: 0.6),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
+              Flexible(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: ValueListenableBuilder<DateTime>(
+                      valueListenable: clock,
+                      builder: (context, now, _) => _buildDigitalTime(now),
                     ),
                   ),
-                ],
+                ),
               ),
-              // Hijri Date — tap to open the full Hijri calendar.
-              // Styled as a button (gradient fill, glow, chevron) so it
-              // reads as clickable, not just a label.
-              PressableScale(
-                key: TourKeyRegistry.instance.hijriChipKey,
-                onTap: () => HijriCalendarSheet.show(context),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: AppTheme.currentAccentGradient.colors
-                          .map((c) => c.withValues(
-                              alpha: AppTheme.isLightMode ? 0.14 : 0.24))
-                          .toList(),
-                    ),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: AppTheme.currentActiveGlow.withValues(alpha: 0.5),
-                      width: 1.2,
-                    ),
-                    boxShadow: AppTheme.glowShadow(intensity: 0.35),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.calendar_month,
-                        size: 14,
-                        color: AppTheme.currentActiveGlow,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        dateStr,
-                        style: TextStyle(
-                          color: AppTheme.currentActiveGlow,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(width: 3),
-                      Icon(
-                        Icons.expand_more,
-                        size: 14,
-                        color:
-                            AppTheme.currentActiveGlow.withValues(alpha: 0.8),
-                      ),
-                    ],
-                  ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: _buildHijriChip(context),
                 ),
               ),
             ],
-          ),
+          );
 
-          // Row 2: Premium Analog Clock Centerpiece with prayer progress
-          // ring. FittedBox scales the fixed 268dp design DOWN on short or
-          // narrow screens (and never up), so no layout overflows anywhere.
-          Expanded(
-            child: Center(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: _buildClockCenterpiece(),
+          // Row 2: analog clock centerpiece with the prayer progress ring.
+          // FittedBox scales the fixed 268dp design DOWN (never up).
+          final clockFace = Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: RepaintBoundary(
+                  child: ValueListenableBuilder<DateTime>(
+                    valueListenable: clock,
+                    builder: (context, now, _) => _buildClockCenterpiece(now),
+                  ),
                 ),
               ),
             ),
-          ),
+          );
 
-          // Row 3: Prayer Status
-          _buildPrayerDashboardSection(context, isArabic),
-        ],
+          // Row 3: prayer status
+          final dashboard = _buildPrayerDashboardSection(context);
+
+          // Short viewports (landscape, split screen): scroll with a
+          // compact clock rather than squeezing the dashboard.
+          if (constraints.maxHeight < 380) {
+            return SingleChildScrollView(
+              child: Column(
+                children: [
+                  header,
+                  SizedBox(height: 180, child: clockFace),
+                  dashboard,
+                ],
+              ),
+            );
+          }
+          return Column(
+            children: [header, Expanded(child: clockFace), dashboard],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildPrayerDashboardSection(BuildContext context, bool isArabic) {
+  /// "17:05" or "5:05 PM" depending on the device's 24-hour setting.
+  Widget _buildDigitalTime(DateTime now) {
+    if (MediaQuery.alwaysUse24HourFormatOf(context)) {
+      return Text(
+        formatPrayerClock(context, time: now),
+        style: AppTheme.displayDigits(fontSize: 32, letterSpacing: 1),
+      );
+    }
+    final (clockText, period) = splitTwelveHour(context, now.hour, now.minute);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Text(
+          clockText,
+          style: AppTheme.displayDigits(fontSize: 32, letterSpacing: 1),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          period,
+          style: TextStyle(
+            color: AppTheme.currentTextPrimary.withValues(alpha: 0.6),
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Hijri date chip — tap to open the full Hijri calendar. Styled as a
+  /// button (gradient fill, glow, chevron) so it reads as clickable.
+  Widget _buildHijriChip(BuildContext context) {
+    final hijri = _hijriProvider.hijriDate;
+    final dateStr = hijri == null
+        ? '—'
+        : formatHijriDate(context, hijri.day, hijri.month, hijri.year);
+
+    return Semantics(
+      button: true,
+      label: '${t(context, 'hijriCalendar')}, $dateStr',
+      excludeSemantics: true,
+      child: PressableScale(
+        key: TourKeyRegistry.instance.hijriChipKey,
+        onTap: () => HijriCalendarSheet.show(context),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 40),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: AppTheme.currentAccentGradient.colors
+                    .map((c) =>
+                        c.withValues(alpha: AppTheme.isLightMode ? 0.14 : 0.24))
+                    .toList(),
+              ),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: AppTheme.currentActiveGlow.withValues(alpha: 0.5),
+                width: 1.2,
+              ),
+              boxShadow: AppTheme.glowShadow(intensity: 0.35),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.calendar_month,
+                  size: 14,
+                  color: AppTheme.currentActiveGlow,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    dateStr,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: AppTheme.currentActiveGlow,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Icon(
+                  Icons.expand_more,
+                  size: 14,
+                  color: AppTheme.currentActiveGlow.withValues(alpha: 0.8),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPrayerDashboardSection(BuildContext context) {
     final state = _prayerProvider.state;
     final response = _prayerProvider.response;
 
@@ -257,10 +293,8 @@ class _HomeScreenState extends State<HomeScreen> {
       return _buildErrorState(
         context,
         icon: Icons.location_off,
-        message: isArabic
-            ? 'خدمة الموقع معطلة'
-            : 'Location services are disabled',
-        buttonLabel: isArabic ? 'تفعيل GPS' : 'Enable GPS',
+        message: t(context, 'locationServicesDisabled'),
+        buttonLabel: t(context, 'enableGps'),
         onPressed: () => _prayerProvider.openLocationSettings(),
         secondaryLabel: t(context, 'chooseCityManually'),
         onSecondary: () => _pickCityManually(context),
@@ -271,10 +305,8 @@ class _HomeScreenState extends State<HomeScreen> {
       return _buildErrorState(
         context,
         icon: Icons.location_disabled,
-        message: isArabic
-            ? 'يرجى السماح بالوصول للموقع'
-            : 'Location permission required',
-        buttonLabel: isArabic ? 'فتح الإعدادات' : 'Open Settings',
+        message: t(context, 'locationPermissionRequired'),
+        buttonLabel: t(context, 'openSettings'),
         onPressed: () => _prayerProvider.openAppSettings(),
         secondaryLabel: t(context, 'chooseCityManually'),
         onSecondary: () => _pickCityManually(context),
@@ -285,8 +317,8 @@ class _HomeScreenState extends State<HomeScreen> {
       return _buildErrorState(
         context,
         icon: Icons.error_outline,
-        message: isArabic ? 'حدث خطأ' : 'Something went wrong',
-        buttonLabel: isArabic ? 'إعادة المحاولة' : 'Retry',
+        message: t(context, 'somethingWentWrong'),
+        buttonLabel: t(context, 'retry'),
         onPressed: () => _prayerProvider.requestPermission(),
         secondaryLabel: t(context, 'chooseCityManually'),
         onSecondary: () => _pickCityManually(context),
@@ -300,12 +332,6 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    final prayerStatus = _calculatePrayerStatus(
-      context,
-      response.timings,
-      isArabic,
-    );
-
     return Container(
       key: TourKeyRegistry.instance.prayerDashboardKey,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
@@ -316,16 +342,31 @@ class _HomeScreenState extends State<HomeScreen> {
           color: AppTheme.currentTextSecondary.withValues(alpha: 0.1),
         ),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          // Left side: Next Prayer Name and Time
-          Column(
+      // Only this card's contents tick every second
+      child: ValueListenableBuilder<DateTime>(
+        valueListenable: clock,
+        builder: (context, now, _) {
+          final prayerStatus =
+              _calculatePrayerStatus(context, response.timings, now);
+          return _buildPrayerStatusRow(prayerStatus);
+        },
+      ),
+    );
+  }
+
+  Widget _buildPrayerStatusRow(_PrayerStatus prayerStatus) {
+    return Row(
+      children: [
+        // Start side: prayer name and time
+        Flexible(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
                 prayerStatus.prayerName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: AppTheme.currentTextPrimary,
                   fontSize: 24,
@@ -335,6 +376,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: 2),
               Text(
                 prayerStatus.prayerTime,
+                maxLines: 1,
                 style: TextStyle(
                   color: AppTheme.currentTextSecondary.withValues(alpha: 0.7),
                   fontSize: 16,
@@ -343,39 +385,47 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
+        ),
+        const SizedBox(width: 12),
 
-          // Right side: Countdown (FittedBox: shrinks instead of overflowing
-          // on narrow screens / large system fonts)
-          Flexible(
+        // End side: countdown (FittedBox: shrinks instead of overflowing on
+        // narrow screens / large system fonts)
+        Flexible(
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text(
-                    prayerStatus.countdownSign,
-                    style: TextStyle(
-                      color: prayerStatus.color.withValues(alpha: 0.7),
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
+              child: Directionality(
+                // "- 01:23" must not be reordered by RTL text
+                textDirection: TextDirection.ltr,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      prayerStatus.countdownSign,
+                      style: TextStyle(
+                        color: prayerStatus.color.withValues(alpha: 0.7),
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    prayerStatus.countdownTime,
-                    style: AppTheme.displayDigits(
-                      fontSize: 32,
-                      color: prayerStatus.color,
-                      letterSpacing: 1,
+                    const SizedBox(width: 4),
+                    Text(
+                      prayerStatus.countdownTime,
+                      style: AppTheme.displayDigits(
+                        fontSize: 32,
+                        color: prayerStatus.color,
+                        letterSpacing: 1,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -383,113 +433,65 @@ class _HomeScreenState extends State<HomeScreen> {
   _PrayerStatus _calculatePrayerStatus(
     BuildContext context,
     AlAdhanTimings timings,
-    bool isArabic,
+    DateTime now,
   ) {
-    final prayerNames = [
-      t(context, 'fajr'),
-      t(context, 'dhuhr'),
-      t(context, 'asr'),
-      t(context, 'maghrib'),
-      t(context, 'isha'),
-    ];
-
     // Instant-based schedule (handles Isha after midnight, DST days and
     // a device timezone different from the location's)
-    final schedule = _prayerProvider.schedule ?? PrayerSchedule.fromTimings(timings);
+    final schedule =
+        _prayerProvider.schedule ?? PrayerSchedule.fromTimings(timings);
     if (schedule == null) {
       return _PrayerStatus(
-        prayerName: prayerNames[0],
+        prayerName: getPrayerName(context, 0),
         prayerTime: '--:--',
         countdownSign: '',
         countdownTime: '--:--',
         color: AppTheme.currentActiveGlow,
       );
     }
-    final last = schedule.previous(_now);
-    final next = schedule.next(_now);
-    final int lastPrayerIndex = last.index;
-    final DateTime lastPrayerTime = last.time;
-    final int nextPrayerIndex = next.index;
-    final DateTime nextPrayerTime = next.time;
+    final last = schedule.previous(now);
+    final next = schedule.next(now);
     final bool isGraceWindow =
-        _now.difference(lastPrayerTime).inMinutes < _graceWindowMinutes;
-
-    // Determine color and countdown
-    Color color;
-    String countdownSign;
-    String countdownTime;
-    String prayerName;
-    String prayerTime;
+        now.difference(last.time).inMinutes < _graceWindowMinutes;
 
     if (isGraceWindow) {
       // Grace window: counting UP from last prayer
-      final elapsed = _now.difference(lastPrayerTime);
-      final parts = formatCountdownParts(elapsed, sign: '+');
-      countdownSign = parts.sign;
-      countdownTime = parts.time;
-      color = const Color(0xFF4CAF50); // Calm green
-      prayerName = prayerNames[lastPrayerIndex];
-      prayerTime = _formatPrayerTime(
-          _prayerProvider.locationWallClock(lastPrayerTime), isArabic);
-    } else {
-      // Normal countdown to next prayer
-      final remaining = nextPrayerTime.difference(_now);
-      final parts = formatCountdownParts(remaining, sign: '-');
-      countdownSign = parts.sign;
-      countdownTime = parts.time;
-      prayerName = prayerNames[nextPrayerIndex];
-      prayerTime = _formatPrayerTime(
-          _prayerProvider.locationWallClock(nextPrayerTime), isArabic);
-
-      // Color: red if within last 20 minutes, otherwise normal
-      if (remaining.inMinutes < _warningMinutes) {
-        color = const Color(0xFFE57373); // Calm red
-      } else {
-        color = AppTheme.currentActiveGlow; // Normal accent color
-      }
+      final parts = formatCountdownParts(now.difference(last.time), sign: '+');
+      return _PrayerStatus(
+        prayerName: getPrayerName(context, last.index),
+        prayerTime: formatPrayerClock(
+          context,
+          time: _prayerProvider.locationWallClock(last.time),
+        ),
+        countdownSign: parts.sign,
+        countdownTime: parts.time,
+        color: const Color(0xFF4CAF50), // Calm green
+      );
     }
 
+    // Normal countdown to next prayer
+    final remaining = next.time.difference(now);
+    final parts = formatCountdownParts(remaining, sign: '-');
     return _PrayerStatus(
-      prayerName: prayerName,
-      prayerTime: prayerTime,
-      countdownSign: countdownSign,
-      countdownTime: countdownTime,
-      color: color,
+      prayerName: getPrayerName(context, next.index),
+      prayerTime: formatPrayerClock(
+        context,
+        time: _prayerProvider.locationWallClock(next.time),
+      ),
+      countdownSign: parts.sign,
+      countdownTime: parts.time,
+      // Red within the last 20 minutes, otherwise the accent color
+      color: remaining.inMinutes < _warningMinutes
+          ? const Color(0xFFE57373)
+          : AppTheme.currentActiveGlow,
     );
   }
 
-  String _formatPrayerTime(DateTime time, bool isArabic) {
-    if (isArabic) {
-      final hour = time.hour;
-      final minute = time.minute;
-      final period = hour >= 12 ? 'م' : 'ص';
-      final displayHour = hour > 12 ? hour - 12 : (hour == 0 ? 12 : hour);
-      return westernDigits(
-        '${displayHour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')} $period',
-      );
-    } else {
-      final hour = time.hour;
-      final minute = time.minute;
-      final period = hour >= 12 ? 'PM' : 'AM';
-      final displayHour = hour > 12 ? hour - 12 : (hour == 0 ? 12 : hour);
-      return westernDigits(
-        '$displayHour:${minute.toString().padLeft(2, '0')} $period',
-      );
-    }
-  }
-
-  /// Fraction of the interval between the previous and next prayer that
-  /// has already elapsed (0..1), or null when prayer data isn't loaded.
-  double? _prayerIntervalProgress() {
-    final schedule = _prayerProvider.schedule;
-    if (schedule == null) return null;
-    return schedule.progress(_now);
-  }
-
   /// Analog clock wrapped in the prayer-interval progress ring.
-  Widget _buildClockCenterpiece() {
+  Widget _buildClockCenterpiece(DateTime now) {
     const ringSize = 268.0;
-    final progress = _prayerIntervalProgress();
+    // Fraction of the interval between the previous and next prayer that
+    // has already elapsed (0..1), or null when prayer data isn't loaded.
+    final progress = _prayerProvider.schedule?.progress(now);
 
     return SizedBox(
       width: ringSize,
@@ -507,18 +509,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     AppTheme.currentTextSecondary.withValues(alpha: 0.12),
               ),
             ),
-          _buildPremiumAnalogClock(),
+          _buildPremiumAnalogClock(now),
         ],
       ),
     );
   }
 
-  Widget _buildPremiumAnalogClock() {
+  Widget _buildPremiumAnalogClock(DateTime now) {
     final hourAngle =
-        ((_now.hour % 12) + _now.minute / 60 + _now.second / 3600) *
+        ((now.hour % 12) + now.minute / 60 + now.second / 3600) *
         (2 * math.pi / 12);
-    final minuteAngle = (_now.minute + _now.second / 60) * (2 * math.pi / 60);
-    final secondAngle = _now.second * (2 * math.pi / 60);
+    final minuteAngle = (now.minute + now.second / 60) * (2 * math.pi / 60);
+    final secondAngle = now.second * (2 * math.pi / 60);
 
     final clockSize = 240.0;
 
@@ -734,7 +736,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: onPressed,
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.currentActiveGlow,
-              foregroundColor: Colors.white,
+              foregroundColor: AppTheme.currentOnAccent,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),
               ),

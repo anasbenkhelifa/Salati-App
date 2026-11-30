@@ -7,17 +7,16 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_theme_provider.dart';
 import '../../core/localization/strings.dart';
+import '../../core/localization/western_digits.dart';
 import '../../core/localization/app_locale_provider.dart';
 import '../../core/tour/tour_key_registry.dart';
-import '../../core/tour/app_tour_service.dart';
 import '../../data/services/adhan_playback_service.dart';
-import '../../domain/providers/qibla_provider.dart';
 import '../widgets/app_option_tile.dart';
 import '../widgets/glass_container.dart';
-import '../navigation/app_shell.dart';
 import 'controls_screen.dart';
 import '../widgets/rate_app_sheet.dart';
 import '../widgets/salati_logo.dart';
+import '../widgets/app_sheet.dart';
 
 /// Settings screen with glass setting cards and language switcher
 class SettingsScreen extends StatefulWidget {
@@ -38,8 +37,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _adhanService.initialize();
-    // Initialize QiblaProvider if not already
-    QiblaProvider.instance?.initialize();
     // Listen to theme changes to rebuild when theme switches
     AppThemeProvider.instance.addListener(_onThemeChange);
     _loadVersion();
@@ -70,15 +67,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _isAdhanTesting = true);
     HapticFeedback.mediumImpact();
 
-    final isArabic = AppLocaleProvider.of(context).isArabic;
-
     // Get prayer info
-    final prayerNamesEn = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
-    final prayerNamesAr = ['الفجر', 'الظهر', 'العصر', 'المغرب', 'العشاء'];
-    final prayerName =
-        isArabic
-            ? prayerNamesAr[_selectedPrayerIndex]
-            : prayerNamesEn[_selectedPrayerIndex];
+    final prayerName = getPrayerName(context, _selectedPrayerIndex);
     final now = DateTime.now();
     final prayerTimeStr =
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
@@ -88,9 +78,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            isArabic
-                ? 'سيبدأ الأذان خلال 5 ثوان...'
-                : 'Adhan will start in 5 seconds...',
+            t(context, 'testAdhanStarting'),
+            style: TextStyle(color: AppTheme.currentOnAccent),
           ),
           backgroundColor: AppTheme.currentActiveGlow,
           duration: const Duration(seconds: 5),
@@ -178,11 +167,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       title: t(context, 'shareApp'),
                       onTap: () {
                         HapticFeedback.lightImpact();
-                        final isArabic = AppLocaleProvider.of(context).isArabic;
-                        final message = isArabic
-                            ? 'جرب تطبيق صلاتي لمواقيت الصلاة وبوصلة القبلة \ud83d\udd4c\nhttps://salatiapp.vercel.app/'
-                            : 'Check out Salati - Prayer Times & Qibla Compass \ud83d\udd4c\nhttps://salatiapp.vercel.app/';
-                        SharePlus.instance.share(ShareParams(text: message));
+                        SharePlus.instance.share(
+                          ShareParams(text: t(context, 'shareMessage')),
+                        );
                       },
                     ),
                     const SizedBox(height: 12),
@@ -190,14 +177,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     AppOptionTile.navigation(
                       icon: Icons.star_outline,
                       title: t(context, 'rateApp'),
-                      onTap: () {
-                        showModalBottomSheet(
-                          context: context,
-                          isScrollControlled: true,
-                          backgroundColor: Colors.transparent,
-                          builder: (context) => const RateAppSheet(),
-                        );
-                      },
+                      onTap: () => RateAppSheet.show(context),
                     ),
                     const SizedBox(height: 12),
                     // About
@@ -257,12 +237,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 const SalatiLogo(size: 36),
                 const SizedBox(width: 12),
-                Text(
-                  isArabic ? 'اختبار الأذان' : 'Adhan Debug',
-                  style: TextStyle(
-                    color: AppTheme.currentActiveGlow,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
+                Flexible(
+                  child: Text(
+                    isArabic ? 'اختبار الأذان' : 'Adhan Debug',
+                    style: TextStyle(
+                      color: AppTheme.currentActiveGlow,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ],
@@ -347,11 +329,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onPressed: _isAdhanTesting ? null : _testAdhan,
                 icon:
                     _isAdhanTesting
-                        ? const SizedBox(
+                        ? SizedBox(
                           width: 18,
                           height: 18,
                           child: CircularProgressIndicator(
-                            color: Colors.white,
+                            color: AppTheme.currentOnAccent,
                             strokeWidth: 2,
                           ),
                         )
@@ -364,10 +346,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.currentActiveGlow,
-                  foregroundColor: Colors.white,
+                  foregroundColor: AppTheme.currentOnAccent,
                   disabledBackgroundColor: AppTheme.currentActiveGlow
                       .withValues(alpha: 0.5),
-                  disabledForegroundColor: Colors.white70,
+                  disabledForegroundColor:
+                      AppTheme.currentOnAccent.withValues(alpha: 0.7),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
@@ -387,8 +370,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     dynamic controller, {
     Key? key,
   }) {
-    final isArabic = controller.isArabic;
-
     return GlassContainer(
       key: key,
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
@@ -427,7 +408,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Row(
             children: [
               Expanded(
-                child: GestureDetector(
+                child: Semantics(
+                  button: true,
+                  selected: controller.locale.languageCode == 'ar',
+                  child: GestureDetector(
                   onTap: () => controller.setLocale(const Locale('ar')),
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 14),
@@ -463,10 +447,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                 ),
+                ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: GestureDetector(
+                child: Semantics(
+                  button: true,
+                  selected: controller.locale.languageCode == 'fr',
+                  child: GestureDetector(
                   onTap: () => controller.setLocale(const Locale('fr')),
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 14),
@@ -502,10 +490,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                 ),
+                ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: GestureDetector(
+                child: Semantics(
+                  button: true,
+                  selected: controller.locale.languageCode == 'en',
+                  child: GestureDetector(
                   onTap: () => controller.setLocale(const Locale('en')),
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 14),
@@ -541,6 +533,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                 ),
+                ),
               ),
             ],
           ),
@@ -550,8 +543,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildFooter() {
-    final isArabic = AppLocaleProvider.of(context).isArabic;
-
     return Center(
       child: Column(
         children: [
@@ -583,7 +574,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   );
                 }
               },
-              child: Padding(
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 6,
@@ -625,111 +617,103 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showAboutDialog(BuildContext context) {
-    final localeCode = AppLocaleProvider.of(context).locale.languageCode;
-    final versionLabel =
-        localeCode == 'ar' ? 'الإصدار $_appVersion' : 'Version $_appVersion';
+    final versionLabel = westernDigits(
+      tf(context, 'versionLabel', {'version': _appVersion}),
+    );
 
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder:
-          (context) => Container(
-            margin: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color:
-                  AppTheme.isLightMode ? Colors.white : const Color(0xFF1E1E2E),
-              borderRadius: BorderRadius.circular(24),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.3),
-                  blurRadius: 20,
-                  spreadRadius: 5,
+    // AppSheet: height-capped, bottom safe area, scrollable body — the old
+    // fixed Column overflowed on phones shorter than ~740dp.
+    AppSheet.show<void>(
+      context,
+      builder: (sheetContext) => Directionality(
+        textDirection: AppLocaleProvider.of(sheetContext).textDirection,
+        child: AppSheet(
+          maxHeightFactor: 0.92,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SalatiLogo(size: 84, glow: true),
+                const SizedBox(height: 16),
+
+                // App name
+                Text(
+                  t(sheetContext, 'appName'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppTheme.currentTextPrimary,
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
-              ],
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // App icon placeholder
-                  const SalatiLogo(size: 84, glow: true),
-                  const SizedBox(height: 20),
+                const SizedBox(height: 4),
 
-                  // App name
-                  Text(
-                    t(context, 'aboutApp'),
-                    style: TextStyle(
-                      color: AppTheme.currentTextPrimary,
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                    ),
+                // Version
+                Text(
+                  versionLabel,
+                  style: TextStyle(
+                    color: AppTheme.currentTextSecondary.withValues(alpha: 0.6),
+                    fontSize: 14,
                   ),
-                  const SizedBox(height: 4),
+                ),
+                const SizedBox(height: 20),
 
-                  // Version
-                  Text(
-                    versionLabel,
-                    style: TextStyle(
-                      color: AppTheme.currentTextSecondary.withValues(alpha: 0.6),
-                      fontSize: 14,
-                    ),
+                // Description
+                Text(
+                  t(sheetContext, 'openSourceNotice'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppTheme.currentTextSecondary,
+                    fontSize: 14,
+                    height: 1.5,
                   ),
-                  const SizedBox(height: 20),
+                ),
+                const SizedBox(height: 24),
 
-                  // Description
-                  Text(
-                    t(context, 'openSourceNotice'),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: AppTheme.currentTextSecondary,
-                      fontSize: 14,
-                      height: 1.5,
-                    ),
+                // Features
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppTheme.currentActiveGlow.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(16),
                   ),
-                  const SizedBox(height: 24),
-
-                  // Features
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: AppTheme.currentActiveGlow.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      children: [
-                        _aboutFeatureRow(
-                          Icons.wifi_off_rounded,
-                          t(context, 'aboutFeatureOffline'),
-                        ),
-                        const SizedBox(height: 8),
-                        _aboutFeatureRow(
-                          Icons.blur_on_rounded,
-                          t(context, 'aboutFeature1'),
-                        ),
-                        const SizedBox(height: 8),
-                        _aboutFeatureRow(
-                          Icons.access_time_filled,
-                          t(context, 'aboutFeature2'),
-                        ),
-                        const SizedBox(height: 8),
-                        _aboutFeatureRow(
-                          Icons.notifications_active,
-                          t(context, 'aboutFeature3'),
-                        ),
-                        const SizedBox(height: 8),
-                        _aboutFeatureRow(
-                          Icons.explore,
-                          t(context, 'aboutFeature4'),
-                        ),
-                      ],
-                    ),
+                  child: Column(
+                    children: [
+                      _aboutFeatureRow(
+                        Icons.wifi_off_rounded,
+                        t(sheetContext, 'aboutFeatureOffline'),
+                      ),
+                      const SizedBox(height: 8),
+                      _aboutFeatureRow(
+                        Icons.blur_on_rounded,
+                        t(sheetContext, 'aboutFeature1'),
+                      ),
+                      const SizedBox(height: 8),
+                      _aboutFeatureRow(
+                        Icons.access_time_filled,
+                        t(sheetContext, 'aboutFeature2'),
+                      ),
+                      const SizedBox(height: 8),
+                      _aboutFeatureRow(
+                        Icons.notifications_active,
+                        t(sheetContext, 'aboutFeature3'),
+                      ),
+                      const SizedBox(height: 8),
+                      _aboutFeatureRow(
+                        Icons.explore,
+                        t(sheetContext, 'aboutFeature4'),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 16),
+                ),
+                const SizedBox(height: 8),
 
-                  // Privacy policy link (highlighted, tappable)
-                  GestureDetector(
+                // Privacy policy link (highlighted, tappable)
+                Semantics(
+                  link: true,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
                     onTap: () {
                       HapticFeedback.lightImpact();
                       launchUrl(
@@ -739,38 +723,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         mode: LaunchMode.externalApplication,
                       );
                     },
-                    child: Text(
-                      t(context, 'privacyPolicy'),
-                      style: TextStyle(
-                        color: AppTheme.currentActiveGlow,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        decoration: TextDecoration.underline,
-                        decorationColor:
-                            AppTheme.currentActiveGlow.withValues(alpha: 0.6),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Center(
+                        widthFactor: 1,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: Text(
+                            t(sheetContext, 'privacyPolicy'),
+                            style: TextStyle(
+                              color: AppTheme.currentActiveGlow,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              decoration: TextDecoration.underline,
+                              decorationColor: AppTheme.currentActiveGlow
+                                  .withValues(alpha: 0.6),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                ),
+                const SizedBox(height: 8),
 
-                  // Divider
-                  Container(
-                    height: 1,
-                    color: AppTheme.currentTextSecondary.withValues(alpha: 0.1),
-                  ),
-                  const SizedBox(height: 20),
+                // Divider
+                Container(
+                  height: 1,
+                  color: AppTheme.currentTextSecondary.withValues(alpha: 0.1),
+                ),
+                const SizedBox(height: 20),
 
-                  // Developer credit
-                  Text(
-                    t(context, 'developedByHeart'),
-                    style: TextStyle(
-                      color: AppTheme.currentTextSecondary.withValues(alpha: 0.5),
-                      fontSize: 12,
-                    ),
+                // Developer credit
+                Text(
+                  t(sheetContext, 'developedByHeart'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppTheme.currentTextSecondary.withValues(alpha: 0.5),
+                    fontSize: 12,
                   ),
-                  const SizedBox(height: 8),
-                  // Clickable developer credit with Telegram link
-                  GestureDetector(
+                ),
+                const SizedBox(height: 8),
+                // Clickable developer credit with Telegram link
+                Semantics(
+                  link: true,
+                  child: GestureDetector(
                     onTap: () async {
                       HapticFeedback.lightImpact();
                       final url = Uri.parse('https://t.me/anassbkk');
@@ -782,6 +779,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       }
                     },
                     child: Container(
+                      constraints: const BoxConstraints(minHeight: 48),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
                         vertical: 10,
@@ -790,62 +788,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         color: AppTheme.currentActiveGlow.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: AppTheme.currentActiveGlow.withValues(alpha: 0.3),
+                          color:
+                              AppTheme.currentActiveGlow.withValues(alpha: 0.3),
                         ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // Telegram icon
-                          SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: Image.asset(
-                              'assets/icons/telegram.png',
-                              fit: BoxFit.contain,
+                      child: Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: Image.asset(
+                                'assets/icons/telegram.png',
+                                fit: BoxFit.contain,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            'Anas Benkhelifa',
-                            style: TextStyle(
-                              color: AppTheme.currentTextPrimary,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                'Anas Benkhelifa',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AppTheme.currentTextPrimary,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 20),
+                ),
+                const SizedBox(height: 20),
 
-                  // Close button
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: () => Navigator.pop(context),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.currentActiveGlow,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: Text(
-                        t(context, 'gotIt'),
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
+                // Close button
+                SizedBox(
+                  width: double.infinity,
+                  child: GradientButton(
+                    label: t(sheetContext, 'gotIt'),
+                    onPressed: () => Navigator.pop(sheetContext),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
+        ),
+      ),
     );
   }
 
@@ -854,9 +846,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       children: [
         Icon(icon, size: 18, color: AppTheme.currentActiveGlow),
         const SizedBox(width: 12),
-        Text(
-          text,
-          style: TextStyle(color: AppTheme.currentTextPrimary, fontSize: 14),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(color: AppTheme.currentTextPrimary, fontSize: 14),
+          ),
         ),
       ],
     );

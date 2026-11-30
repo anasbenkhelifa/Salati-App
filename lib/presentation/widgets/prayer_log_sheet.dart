@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_motion.dart';
@@ -128,15 +127,23 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // Seven day-columns of tappable dots (top = Fajr)
+                      // Seven equal day-columns of tappable dots (top = Fajr).
+                      // Expanded columns + scaled-down labels: long Arabic
+                      // weekday names can't push the row off-screen.
                       Padding(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 20, vertical: 8),
+                            horizontal: 12, vertical: 8),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             for (int i = 0; i < week.length; i++)
-                              _dayColumn(context, week[i], i, lang),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 2),
+                                  child: _dayColumn(context, week[i], i, lang),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -159,8 +166,10 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
                         ),
                         child: Column(
                           children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                              mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.baseline,
                               textBaseline: TextBaseline.alphabetic,
                               children: [
@@ -187,14 +196,16 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
                                 ),
                               ],
                             ),
+                            ),
                             const SizedBox(height: 8),
                             // Month / year totals
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              spacing: 10,
+                              runSpacing: 6,
                               children: [
                                 _periodPill(
                                     t(context, 'thisMonth'), _monthCount),
-                                const SizedBox(width: 10),
                                 _periodPill(t(context, 'thisYear'), _yearCount),
                               ],
                             ),
@@ -225,11 +236,9 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
                           'إِنَّ الصَّلَاةَ كَانَتْ عَلَى الْمُؤْمِنِينَ كِتَابًا مَوْقُوتًا',
                           textAlign: TextAlign.center,
                           textDirection: TextDirection.rtl,
-                          style: GoogleFonts.amiri(
+                          style: AppTheme.quranText(
                             color: const Color(0xFF5DBB63),
                             fontSize: 18,
-                            fontWeight: FontWeight.w600,
-                            height: 1.8,
                           ),
                         ),
                       ),
@@ -270,11 +279,12 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
     final glow = AppTheme.currentActiveGlow;
     final isToday = index == 6;
     final date = DateTime.now().subtract(Duration(days: 6 - index));
-    final label = DateFormat.E(lang).format(date);
+    final label = westernDigits(DateFormat.E(lang).format(date));
+    final fullDay = DateFormat.EEEE(lang).format(date);
 
     return AnimatedContainer(
       duration: AppMotion.fast,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
       decoration: BoxDecoration(
         color: isToday ? glow.withValues(alpha: 0.10) : Colors.transparent,
         borderRadius: BorderRadius.circular(12),
@@ -284,23 +294,42 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
       ),
       child: Column(
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              color: isToday ? glow : AppTheme.currentTextSecondary,
-              fontSize: 11,
-              fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
+          SizedBox(
+            height: 16,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  color: isToday ? glow : AppTheme.currentTextSecondary,
+                  fontSize: 11,
+                  fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 4),
           for (final key in PrayerLogService.prayerKeys)
-            GestureDetector(
+            Semantics(
+              container: true,
+              checked: day[key] == true,
+              enabled: !(isToday && _futureToday.contains(key)),
+              label: tf(context, 'journalDotLabel', {
+                'day': fullDay,
+                'prayer': t(context, key),
+              }),
+              excludeSemantics: true,
+              onTap: () => _toggleDot(index, key),
+              child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => _toggleDot(index, key),
-              // Generous hit box around a small dot
+              // The whole cell (column width x 34dp) is the hit box around
+              // the small dot — as large as a 7x5 grid allows without the
+              // targets overlapping
               child: SizedBox(
-                width: 26,
-                height: 19,
+                width: double.infinity,
+                height: 34,
                 child: Center(
                   child: AnimatedContainer(
                     duration: AppMotion.fast,
@@ -323,6 +352,7 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
                   ),
                 ),
               ),
+            ),
             ),
         ],
       ),

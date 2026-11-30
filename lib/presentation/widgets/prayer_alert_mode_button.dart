@@ -2,16 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/services/alert_mode_service.dart';
+import 'tap_target.dart';
 
 /// Animated button to toggle prayer alert mode (Sound/Vibrate/Silent)
 class PrayerAlertModeButton extends StatefulWidget {
   final AlertMode mode;
   final VoidCallback onTap;
 
+  /// Screen-reader label, e.g. "Fajr alert: Sound".
+  final String? semanticLabel;
+
   const PrayerAlertModeButton({
     super.key,
     required this.mode,
     required this.onTap,
+    this.semanticLabel,
   });
 
   @override
@@ -22,7 +27,6 @@ class _PrayerAlertModeButtonState extends State<PrayerAlertModeButton>
     with SingleTickerProviderStateMixin {
   late AnimationController _scaleController;
   late Animation<double> _scaleAnimation;
-  bool _isPressed = false;
 
   @override
   void initState() {
@@ -43,12 +47,10 @@ class _PrayerAlertModeButtonState extends State<PrayerAlertModeButton>
   }
 
   void _onTapDown(TapDownDetails details) {
-    setState(() => _isPressed = true);
     _scaleController.forward();
   }
 
   void _onTapUp(TapUpDetails details) {
-    setState(() => _isPressed = false);
     _scaleController.reverse().then((_) {
       // Small bounce effect
       _scaleController
@@ -60,13 +62,30 @@ class _PrayerAlertModeButtonState extends State<PrayerAlertModeButton>
   }
 
   void _onTapCancel() {
-    setState(() => _isPressed = false);
     _scaleController.reverse();
   }
 
   @override
   Widget build(BuildContext context) {
+    // 44dp visual, 48dp touch target; one labelled button for TalkBack
+    // (the double-tap action cycles Sound → Vibrate → Silent).
+    return TapTarget(
+      child: Semantics(
+        button: true,
+        label: widget.semanticLabel,
+        excludeSemantics: true,
+        onTap: () {
+          HapticFeedback.lightImpact();
+          widget.onTap();
+        },
+        child: _buildButton(context),
+      ),
+    );
+  }
+
+  Widget _buildButton(BuildContext context) {
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTapDown: _onTapDown,
       onTapUp: _onTapUp,
       onTapCancel: _onTapCancel,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
@@ -9,6 +10,8 @@ import '../../data/services/adhan_selection_service.dart';
 import '../../data/models/adhan_option.dart';
 import 'app_sheet.dart';
 import 'salati_logo.dart';
+import 'tap_target.dart';
+import '../../core/localization/western_digits.dart';
 
 /// Bottom sheet for selecting adhan for a prayer
 class AdhanSelectionSheet extends StatefulWidget {
@@ -51,11 +54,104 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
   bool _applyToAll = false;
   bool _isLoading = false;
   String? _playingAdhanId;
+  StreamSubscription<PlayerState>? _playerStateSub;
+
+  /// Inline status line shown inside the sheet. (A SnackBar would render on
+  /// the Scaffold *behind* the modal sheet, where nobody can see it.)
+  String? _notice;
+  bool _noticeIsError = false;
+  Timer? _noticeTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    // One subscription for the sheet's lifetime (not one per preview tap)
+    _playerStateSub = _audioPlayer.playerStateStream.listen((state) {
+      if (state.processingState == ProcessingState.completed && mounted) {
+        setState(() => _playingAdhanId = null);
+      }
+    });
+  }
 
   @override
   void dispose() {
+    _noticeTimer?.cancel();
+    _playerStateSub?.cancel();
     _audioPlayer.dispose();
     super.dispose();
+  }
+
+  void _showNotice(String message, {bool isError = false}) {
+    _noticeTimer?.cancel();
+    setState(() {
+      _notice = message;
+      _noticeIsError = isError;
+    });
+    _noticeTimer = Timer(const Duration(milliseconds: 2600), () {
+      if (mounted) setState(() => _notice = null);
+    });
+  }
+
+  /// Display name: bundled adhans are localized (incl. French), custom
+  /// ones keep the file name the user gave them.
+  String _adhanName(AdhanOption adhan, bool isArabic) {
+    if (!adhan.isCustom) {
+      final key = 'adhan_${adhan.id}';
+      final localized = t(context, key);
+      if (localized != key) return localized;
+    }
+    return isArabic ? adhan.nameAr : adhan.name;
+  }
+
+  /// Map the service's English error text onto localized messages.
+  String _localizedAddError(String error) {
+    if (error.startsWith('Unsupported format')) {
+      return t(context, 'invalidFormat');
+    }
+    if (error.startsWith('Audio too long')) return t(context, 'fileTooLong');
+    if (error.startsWith('Could not access file')) {
+      return t(context, 'couldNotAccessFile');
+    }
+    if (error.startsWith('Could not read audio')) {
+      return t(context, 'couldNotReadAudio');
+    }
+    return t(context, 'somethingWentWrong');
+  }
+
+  Widget _buildNotice() {
+    final message = _notice;
+    return AnimatedSwitcher(
+      duration: AppMotion.fast,
+      child: message == null
+          ? const SizedBox.shrink()
+          : Semantics(
+              key: ValueKey(message),
+              liveRegion: true,
+              child: Container(
+                width: double.infinity,
+                margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: _noticeIsError
+                      ? Colors.red.shade700
+                      : AppTheme.currentActiveGlow,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: _noticeIsError
+                        ? Colors.white
+                        : AppTheme.currentOnAccent,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+    );
   }
 
   @override
@@ -129,6 +225,7 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
               ],
             ),
           ),
+          _buildNotice(),
         ],
       ),
     );
@@ -176,7 +273,7 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
       leadingWidget: adhan.isCustom
           ? null
           : const Center(child: SalatiLogo(size: 26)),
-      title: isArabic ? adhan.nameAr : adhan.name,
+      title: _adhanName(adhan, isArabic),
       subtitle: adhan.duration != null ? _formatDuration(adhan.duration!) : null,
       selected: isSelected,
       onTap: () => _selectAdhan(adhan),
@@ -189,8 +286,19 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
   Widget _buildPlayButton(AdhanOption adhan) {
     final isPlaying = _playingAdhanId == adhan.id;
     final glow = AppTheme.currentActiveGlow;
+    final label = t(context, isPlaying ? 'stopPreview' : 'playPreview');
 
-    return GestureDetector(
+    // 38dp visual, 48dp touch target
+    return TapTarget(
+      child: Semantics(
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        child: Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () => _togglePlayPreview(adhan),
       child: AnimatedContainer(
         duration: AppMotion.fast,
@@ -209,14 +317,11 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
         ),
         child: Icon(
           isPlaying ? Icons.stop_rounded : Icons.play_arrow_rounded,
-          color: isPlaying
-              ? (AppTheme.currentAccentGradient.colors.first
-                          .computeLuminance() >
-                      0.5
-                  ? Colors.black87
-                  : Colors.white)
-              : glow,
+          color: isPlaying ? AppTheme.currentOnAccentGradient : glow,
           size: 22,
+        ),
+      ),
+          ),
         ),
       ),
     );
@@ -224,7 +329,10 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
 
   Widget _buildAddCustomButton(BuildContext context) {
     final glow = AppTheme.currentActiveGlow;
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      enabled: !_isLoading,
+      child: GestureDetector(
       onTap: _isLoading ? null : _addCustomAdhan,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -245,45 +353,34 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
             else
               Icon(Icons.add_circle_outline, color: glow, size: 22),
             const SizedBox(width: 10),
-            Text(
-              t(context, 'addCustomAdhan'),
-              style: TextStyle(
-                color: glow,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
+            Flexible(
+              child: Text(
+                t(context, 'addCustomAdhan'),
+                style: TextStyle(
+                  color: glow,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
         ),
+      ),
       ),
     );
   }
 
   Widget _buildApplyToAllRow(BuildContext context) {
     final selectedAdhan = _service.getSelectedAdhan(widget.prayerKey);
-    final glow = AppTheme.currentActiveGlow;
 
-    return GestureDetector(
-      onTap: () async {
-        HapticFeedback.selectionClick();
-        final newValue = !_applyToAll;
-        setState(() => _applyToAll = newValue);
-
-        // If turning on apply-to-all, immediately apply current selection to all prayers
-        if (newValue) {
-          await _service.setSelectedAdhanForAll(selectedAdhan.id);
-          widget.onChanged?.call();
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(t(context, 'applyToAllPrayers')),
-                backgroundColor: glow,
-                duration: const Duration(seconds: 1),
-              ),
-            );
-          }
-        }
-      },
+    return Semantics(
+      checked: _applyToAll,
+      label: t(context, 'applyToAllPrayers'),
+      excludeSemantics: true,
+      onTap: () => _toggleApplyToAll(selectedAdhan.id),
+      child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _toggleApplyToAll(selectedAdhan.id),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         child: Row(
@@ -306,21 +403,41 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
                     _applyToAll ? AppTheme.glowShadow(intensity: 0.5) : null,
               ),
               child: _applyToAll
-                  ? const Icon(Icons.check, color: Colors.white, size: 16)
+                  ? Icon(
+                      Icons.check,
+                      color: AppTheme.currentOnAccentGradient,
+                      size: 16,
+                    )
                   : null,
             ),
             const SizedBox(width: 12),
-            Text(
-              t(context, 'applyToAllPrayers'),
-              style: TextStyle(
-                color: AppTheme.currentTextPrimary,
-                fontSize: 14,
+            Expanded(
+              child: Text(
+                t(context, 'applyToAllPrayers'),
+                style: TextStyle(
+                  color: AppTheme.currentTextPrimary,
+                  fontSize: 14,
+                ),
               ),
             ),
           ],
         ),
       ),
+      ),
     );
+  }
+
+  Future<void> _toggleApplyToAll(String selectedAdhanId) async {
+    HapticFeedback.selectionClick();
+    final newValue = !_applyToAll;
+    setState(() => _applyToAll = newValue);
+
+    // Turning on apply-to-all immediately applies the current selection
+    if (newValue) {
+      await _service.setSelectedAdhanForAll(selectedAdhanId);
+      widget.onChanged?.call();
+      if (mounted) _showNotice(t(context, 'appliedToAllPrayers'));
+    }
   }
 
   Future<void> _togglePlayPreview(AdhanOption adhan) async {
@@ -329,7 +446,7 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
     // If already playing this adhan, stop it
     if (_playingAdhanId == adhan.id) {
       await _audioPlayer.stop();
-      setState(() => _playingAdhanId = null);
+      if (mounted) setState(() => _playingAdhanId = null);
       return;
     }
 
@@ -344,27 +461,16 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
         await _audioPlayer.setFilePath(adhan.filePath);
       }
 
+      if (!mounted) return;
       setState(() => _playingAdhanId = adhan.id);
 
-      // Play and listen for completion
+      // Completion is handled by the subscription set up in initState
       _audioPlayer.play();
-      _audioPlayer.playerStateStream.listen((state) {
-        if (state.processingState == ProcessingState.completed) {
-          if (mounted) {
-            setState(() => _playingAdhanId = null);
-          }
-        }
-      });
     } catch (e) {
+      debugPrint('[AdhanSelectionSheet] Preview failed: $e');
+      if (!mounted) return;
       setState(() => _playingAdhanId = null);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not play: ${e.toString()}'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+      _showNotice(t(context, 'couldNotPlay'), isError: true);
     }
   }
 
@@ -392,12 +498,9 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
       setState(() => _isLoading = false);
 
       if (error != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error), backgroundColor: Colors.red),
-        );
+        _showNotice(_localizedAddError(error), isError: true);
       } else {
-        // Refresh the list
-        setState(() {});
+        _showNotice(t(context, 'adhanAdded'));
       }
     }
   }
@@ -419,7 +522,7 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
               style: TextStyle(color: AppTheme.currentTextPrimary),
             ),
             content: Text(
-              adhan.name,
+              _adhanName(adhan, AppLocaleProvider.of(context).isArabic),
               style: TextStyle(color: AppTheme.currentTextSecondary),
             ),
             actions: [
@@ -444,18 +547,14 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
     if (confirmed == true) {
       await _service.deleteCustomAdhan(adhan.id);
       widget.onChanged?.call();
-      if (mounted) {
-        setState(() {});
-      }
+      if (mounted) _showNotice(t(context, 'adhanDeleted'));
     }
   }
 
+  /// "3:05" — language-neutral, Western digits.
   String _formatDuration(Duration duration) {
     final minutes = duration.inMinutes;
-    final seconds = duration.inSeconds % 60;
-    if (minutes > 0) {
-      return '${minutes}m ${seconds}s';
-    }
-    return '${seconds}s';
+    final seconds = (duration.inSeconds % 60).toString().padLeft(2, '0');
+    return westernDigits('$minutes:$seconds');
   }
 }

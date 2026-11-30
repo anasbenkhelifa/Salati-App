@@ -35,6 +35,14 @@ class _PressableScaleState extends State<PressableScale> {
 
   @override
   Widget build(BuildContext context) {
+    // Announced as a button by screen readers (its text is the label)
+    return Semantics(
+      button: widget.onTap != null,
+      child: _buildGesture(),
+    );
+  }
+
+  Widget _buildGesture() {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: (_) => _setPressed(true),

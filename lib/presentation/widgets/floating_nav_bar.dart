@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_motion.dart';
 import 'glass_container.dart';
+import '../../core/localization/strings.dart';
 
 /// Custom floating glassmorphism bottom navigation bar.
 /// The indicator is a glass pill that stretches while it travels between
@@ -39,6 +40,14 @@ class _FloatingNavBarState extends State<FloatingNavBar>
     Icons.home_outlined,
     Icons.access_time,
     Icons.settings_outlined,
+  ];
+
+  /// Localization keys for each destination (tooltips + screen readers).
+  static const List<String> _labelKeys = [
+    'qibla',
+    'home',
+    'prayerTimes',
+    'settings',
   ];
 
   static const List<IconData> _activeIcons = [
@@ -96,11 +105,14 @@ class _FloatingNavBarState extends State<FloatingNavBar>
   @override
   Widget build(BuildContext context) {
     final isLightMode = AppTheme.isLightMode;
+    // Float above the system navigation bar (gesture pill / 3-button bar)
+    // and clear display cutouts in landscape.
+    final inset = MediaQuery.viewPaddingOf(context);
 
     return Positioned(
-      left: 24,
-      right: 24,
-      bottom: FloatingNavBar.navBarBottomMargin,
+      left: 24 + inset.left,
+      right: 24 + inset.right,
+      bottom: FloatingNavBar.navBarBottomMargin + inset.bottom,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(32),
         // Content-only glass: page content never slides under the nav bar
@@ -164,7 +176,7 @@ class _FloatingNavBarState extends State<FloatingNavBar>
                           // Layer 2: row of icons (on top)
                           Row(
                             children: List.generate(_itemCount, (index) {
-                              return _buildNavItem(index, isLightMode);
+                              return _buildNavItem(context, index, isLightMode);
                             }),
                           ),
                         ],
@@ -181,7 +193,7 @@ class _FloatingNavBarState extends State<FloatingNavBar>
   }
 
   /// Individual nav item; the active icon scales up with a glow bloom.
-  Widget _buildNavItem(int index, bool isLightMode) {
+  Widget _buildNavItem(BuildContext context, int index, bool isLightMode) {
     final isActive = widget.currentIndex == index;
     final glowColor = AppTheme.currentActiveGlow;
 
@@ -190,35 +202,47 @@ class _FloatingNavBarState extends State<FloatingNavBar>
             ? AppTheme.lightTextSecondary
             : Colors.white.withValues(alpha: 0.6);
 
+    final label = t(context, _labelKeys[index]);
+
     return Expanded(
-      child: InkWell(
-        onTap: () => widget.onTap(index),
-        borderRadius: BorderRadius.circular(16),
-        child: Center(
-          child: AnimatedScale(
-            duration: AppMotion.fast,
-            curve: AppMotion.pop,
-            scale: isActive ? 1.15 : 1.0,
-            child: AnimatedSwitcher(
-              duration: AppMotion.fast,
-              switchInCurve: AppMotion.enter,
-              switchOutCurve: AppMotion.exit,
-              child: Icon(
-                isActive ? _activeIcons[index] : _icons[index],
-                key: ValueKey(isActive),
-                color: isActive ? glowColor : inactiveColor,
-                size: 26,
-                shadows:
-                    isActive
-                        ? [
-                          Shadow(
-                            color: glowColor.withValues(
-                              alpha: isLightMode ? 0.5 : 0.9,
-                            ),
-                            blurRadius: 14,
-                          ),
-                        ]
-                        : null,
+      child: Semantics(
+        button: true,
+        selected: isActive,
+        label: label,
+        excludeSemantics: true,
+        child: Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: InkWell(
+            onTap: () => widget.onTap(index),
+            borderRadius: BorderRadius.circular(16),
+            child: Center(
+              child: AnimatedScale(
+                duration: AppMotion.fast,
+                curve: AppMotion.pop,
+                scale: isActive ? 1.15 : 1.0,
+                child: AnimatedSwitcher(
+                  duration: AppMotion.fast,
+                  switchInCurve: AppMotion.enter,
+                  switchOutCurve: AppMotion.exit,
+                  child: Icon(
+                    isActive ? _activeIcons[index] : _icons[index],
+                    key: ValueKey(isActive),
+                    color: isActive ? glowColor : inactiveColor,
+                    size: 26,
+                    shadows:
+                        isActive
+                            ? [
+                              Shadow(
+                                color: glowColor.withValues(
+                                  alpha: isLightMode ? 0.5 : 0.9,
+                                ),
+                                blurRadius: 14,
+                              ),
+                            ]
+                            : null,
+                  ),
+                ),
               ),
             ),
           ),

@@ -1,4 +1,6 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'app_theme_provider.dart';
 
@@ -213,6 +215,57 @@ class AppTheme {
     return nightAccentGradient;
   }
 
+  // ========== FOREGROUNDS ON ACCENT FILLS ==========
+  static const Color _onAccentDark = Color(0xFF141414);
+  static const Color _onAccentLight = Colors.white;
+
+  static double _contrast(Color a, Color b) {
+    final la = a.computeLuminance();
+    final lb = b.computeLuminance();
+    return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+  }
+
+  /// Black or white — whichever reads better on [background] (WCAG
+  /// contrast ratio). Gold, cyan and teal accents need dark text; the light
+  /// theme's cobalt needs white.
+  static Color onColor(Color background) {
+    return _contrast(_onAccentDark, background) >=
+            _contrast(_onAccentLight, background)
+        ? _onAccentDark
+        : _onAccentLight;
+  }
+
+  /// Text/icon color for solid [currentActiveGlow] fills (buttons, snack
+  /// bars, check badges).
+  static Color get currentOnAccent => onColor(currentActiveGlow);
+
+  /// Text/icon color for [currentAccentGradient] fills: the candidate whose
+  /// worst contrast across both gradient stops is best.
+  static Color get currentOnAccentGradient {
+    final stops = currentAccentGradient.colors;
+    double worst(Color fg) =>
+        stops.map((c) => _contrast(fg, c)).reduce(math.min);
+    return worst(_onAccentDark) >= worst(_onAccentLight)
+        ? _onAccentDark
+        : _onAccentLight;
+  }
+
+  /// Status/navigation bar style for the current theme: transparent bars
+  /// with dark icons on the light theme, light icons everywhere else.
+  static SystemUiOverlayStyle get systemOverlayStyle {
+    final light = isLightMode;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
+      statusBarBrightness: light ? Brightness.light : Brightness.dark,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarIconBrightness:
+          light ? Brightness.dark : Brightness.light,
+      systemNavigationBarContrastEnforced: false,
+    );
+  }
+
   /// Theme-tinted outer glow for active/highlighted cards.
   /// [intensity] scales the alpha (0..1); pass a custom [color] to override.
   static List<BoxShadow> glowShadow({Color? color, double intensity = 1.0}) {
@@ -318,18 +371,50 @@ class AppTheme {
   /// Space Grotesk gives the futuristic geometric look; tabular figures
   /// keep ticking digits from jittering horizontally. Digits are always
   /// Western (westernDigits), so no Arabic glyph support is needed here.
+  /// Widget tests can't download Google Fonts; they set this to use the
+  /// default font instead.
+  @visibleForTesting
+  static bool useSystemFontsForTesting = false;
+
   static TextStyle displayDigits({
     double fontSize = 32,
     Color? color,
     FontWeight fontWeight = FontWeight.bold,
     double letterSpacing = 0.5,
   }) {
+    if (useSystemFontsForTesting) {
+      return TextStyle(
+        fontSize: fontSize,
+        color: color ?? currentTextPrimary,
+        fontWeight: fontWeight,
+        letterSpacing: letterSpacing,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+    }
     return GoogleFonts.spaceGrotesk(
       fontSize: fontSize,
       color: color ?? currentTextPrimary,
       fontWeight: fontWeight,
       letterSpacing: letterSpacing,
       fontFeatures: const [FontFeature.tabularFigures()],
+    );
+  }
+
+  /// Amiri, for Qur'anic verses.
+  static TextStyle quranText({required Color color, double fontSize = 18}) {
+    if (useSystemFontsForTesting) {
+      return TextStyle(
+        color: color,
+        fontSize: fontSize,
+        fontWeight: FontWeight.w600,
+        height: 1.8,
+      );
+    }
+    return GoogleFonts.amiri(
+      color: color,
+      fontSize: fontSize,
+      fontWeight: FontWeight.w600,
+      height: 1.8,
     );
   }
 
