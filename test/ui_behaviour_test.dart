@@ -6,10 +6,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:adhan_app/core/localization/prayer_clock.dart';
 import 'package:adhan_app/core/theme/app_theme.dart';
 import 'package:adhan_app/core/tour/app_tour_service.dart';
+import 'package:adhan_app/core/theme/app_theme_provider.dart';
+import 'package:adhan_app/data/services/adhan_selection_service.dart';
+import 'package:adhan_app/presentation/widgets/adhan_selection_sheet.dart';
+import 'package:adhan_app/presentation/widgets/pressable_scale.dart';
+import 'package:adhan_app/presentation/widgets/rate_app_sheet.dart';
+import 'package:adhan_app/presentation/navigation/app_shell.dart';
 import 'package:adhan_app/domain/providers/hijri_date_provider.dart';
 import 'package:adhan_app/presentation/screens/controls_screen.dart';
 import 'package:adhan_app/presentation/widgets/app_sheet.dart';
@@ -278,5 +285,174 @@ void main() {
     render.describeSemanticsConfiguration(config);
     expect(config.isSemanticBoundary, isTrue);
     expect(render.semanticBounds.width, 48);
+  });
+
+  test('semantic text colours meet 4.5:1 in Light and dark themes', () async {
+    final theme = AppThemeProvider.instance;
+    final original = theme.mode;
+    try {
+      await theme.setTheme(AppThemeMode.light);
+      for (final bg in const [Colors.white, AppTheme.lightBackground]) {
+        for (final fg in [
+          AppTheme.currentSuccess,
+          AppTheme.currentDanger,
+          AppTheme.currentCaution,
+          AppTheme.currentQuranGreen,
+          AppTheme.currentTextMuted,
+        ]) {
+          expect(_contrast(fg, bg), greaterThanOrEqualTo(4.5),
+              reason: '$fg on $bg (light)');
+        }
+      }
+      // The old constants failed on white cards
+      expect(_contrast(const Color(0xFF4CAF50), Colors.white), lessThan(3));
+      expect(_contrast(const Color(0xFFE57373), Colors.white), lessThan(3));
+
+      await theme.setTheme(AppThemeMode.night);
+      const navy = Color(0xFF0D1B2A);
+      for (final fg in [
+        AppTheme.currentSuccess,
+        AppTheme.currentDanger,
+        AppTheme.currentCaution,
+        AppTheme.currentQuranGreen,
+      ]) {
+        expect(_contrast(fg, navy), greaterThanOrEqualTo(4.5),
+            reason: '$fg on navy');
+      }
+    } finally {
+      await theme.setTheme(original);
+    }
+  });
+
+  testWidgets('PressableScale without callbacks has no press effect',
+      (tester) async {
+    await pumpUi(
+      tester,
+      const Center(child: PressableScale(child: Text('static'))),
+    );
+    expect(find.byType(AnimatedScale), findsNothing);
+    expect(find.byType(GestureDetector), findsNothing);
+  });
+
+  testWidgets('Apply to all prayers asks for confirmation first',
+      (tester) async {
+    final service = AdhanSelectionService.instance;
+    await tester.runAsync(service.initialize);
+    await tester.runAsync(
+      () => service.setSelectedAdhan('fajr', 'default'),
+    );
+    await pumpUi(
+      tester,
+      Builder(
+        builder: (context) => Center(
+          child: TextButton(
+            onPressed: () => AdhanSelectionSheet.show(
+              context,
+              prayerKey: 'dhuhr',
+              prayerName: 'Dhuhr',
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await settle(tester);
+
+    final applyRow = find.bySemanticsLabel('Apply to All Prayers');
+    await tester.ensureVisible(applyRow);
+    await settle(tester);
+    await tester.tap(applyRow);
+    await settle(tester);
+    expect(find.text('Apply to all prayers?'), findsOneWidget);
+
+    // Cancel: nothing changes
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
+    expect(service.getSelectedAdhan('fajr').id, 'default');
+
+    // Confirm: all five prayers follow the selected adhan
+    await tester.tap(applyRow);
+    await settle(tester);
+    await tester.tap(find.text('Apply'));
+    await settle(tester);
+    final dhuhr = service.getSelectedAdhan('dhuhr').id;
+    for (final key in AdhanSelectionService.prayerKeys) {
+      expect(service.getSelectedAdhan(key).id, dhuhr);
+    }
+  });
+
+  testWidgets('4–5★ ratings invite to Google Play and stay open',
+      (tester) async {
+    await pumpUi(
+      tester,
+      Builder(
+        builder: (context) => Center(
+          child: TextButton(
+            onPressed: () => RateAppSheet.show(context),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await settle(tester);
+    await tester.tap(find.byIcon(Icons.star_outline_rounded).last); // 5★
+    await settle(tester);
+    await tester.tap(find.text('Submit Rating'));
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('Rate on Google Play'), findsOneWidget);
+    expect(find.byType(RateAppSheet), findsOneWidget);
+    expect(
+      RateAppSheet.playStoreAppUri.toString(),
+      'market://details?id=app.salati.prayer',
+    );
+  });
+
+  testWidgets('system back returns to Home before the app can close',
+      (tester) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'Salati',
+      packageName: 'app.salati.prayer',
+      version: '3.1.0',
+      buildNumber: '31',
+      buildSignature: '',
+    );
+    await tester.runAsync(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('tour_completed', true);
+      await prefs.setBool('battery_prompt_shown', true);
+      await prefs.setBool('has_rated_app', true);
+    });
+    await pumpUi(tester, const AppShell(), shell: false);
+    await settle(tester);
+
+    Finder navItem(String label) => find.descendant(
+          of: find.byType(FloatingNavBar),
+          matching: find.bySemanticsLabel(label),
+        );
+    void expectHomeSelected(bool selected) => expect(
+          tester.getSemantics(navItem('Home')),
+          selected
+              ? containsSemantics(isSelected: true)
+              : isNot(containsSemantics(isSelected: true)),
+        );
+
+    expectHomeSelected(true);
+    await tester.tap(navItem('Settings'));
+    await settle(tester);
+    expectHomeSelected(false);
+
+    // Back on Settings → Home (the root route is not popped)
+    final handled = await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(handled, isTrue);
+    expectHomeSelected(true);
+    expect(find.byType(AppShell), findsOneWidget);
+
+    // Let the post-launch prompt chain finish before the test ends
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
   });
 }

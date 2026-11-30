@@ -8,6 +8,7 @@ import '../../core/localization/western_digits.dart';
 import '../../core/localization/app_locale_provider.dart';
 import '../../data/services/prayer_log_service.dart';
 import 'app_sheet.dart';
+import 'crescent_loader.dart';
 
 /// Gentle weekly prayer journal: seven day-columns of soft dots, a quiet
 /// count, month/year totals, and — only when earned — a streak line.
@@ -119,7 +120,7 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
             if (week == null)
               const Padding(
                 padding: EdgeInsets.all(40),
-                child: CircularProgressIndicator(),
+                child: RepaintBoundary(child: CrescentLoader()),
               )
             else
               Flexible(
@@ -136,6 +137,8 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            // Legend: which dot row is which prayer
+                            _prayerLegend(context),
                             for (int i = 0; i < week.length; i++)
                               Expanded(
                                 child: Padding(
@@ -237,7 +240,7 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
                           textAlign: TextAlign.center,
                           textDirection: TextDirection.rtl,
                           style: AppTheme.quranText(
-                            color: const Color(0xFF5DBB63),
+                            color: AppTheme.currentQuranGreen,
                             fontSize: 18,
                           ),
                         ),
@@ -247,6 +250,44 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// Prayer names aligned with the five dot rows of each day column.
+  Widget _prayerLegend(BuildContext context) {
+    return ExcludeSemantics(
+      // Every dot already announces its prayer
+      child: SizedBox(
+        width: 52,
+        child: Padding(
+          // Same vertical offsets as a day column: padding + label + gap
+          padding: const EdgeInsets.only(top: 8 + 16 + 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final key in PrayerLogService.prayerKeys)
+                SizedBox(
+                  height: 34,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        t(context, key),
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: AppTheme.currentTextMuted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

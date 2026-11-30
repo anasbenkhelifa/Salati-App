@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/tour/tour_key_registry.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/app_theme_provider.dart';
 import '../../core/localization/strings.dart';
 import '../../core/localization/western_digits.dart';
 import '../../domain/providers/qibla_provider.dart';
@@ -35,6 +36,8 @@ class _QiblaScreenState extends State<QiblaScreen>
       duration: const Duration(milliseconds: 1600),
     );
     _provider.addListener(_onProviderUpdate);
+    // AppTheme colours are static getters: repaint on theme switches
+    AppThemeProvider.instance.addListener(_onThemeChanged);
     _initializeQibla();
   }
 
@@ -58,7 +61,8 @@ class _QiblaScreenState extends State<QiblaScreen>
     if (!mounted) return;
     // Alignment moment: start/stop the ripple (the provider owns the single
     // haptic pulse, honouring the user's Compass haptics setting)
-    final aligned = _provider.isAligned;
+    // Off the Qibla page the ripple must not keep ticking
+    final aligned = _provider.isAligned && _provider.isQiblaActive;
     if (aligned && !_wasAligned && !_reduceMotion) {
       _pulseController.repeat();
     } else if (!aligned && _wasAligned) {
@@ -83,9 +87,14 @@ class _QiblaScreenState extends State<QiblaScreen>
     }
   }
 
+  void _onThemeChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     _provider.removeListener(_onProviderUpdate);
+    AppThemeProvider.instance.removeListener(_onThemeChanged);
     _pulseController.dispose();
     super.dispose();
   }
@@ -152,7 +161,7 @@ class _QiblaScreenState extends State<QiblaScreen>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const CrescentLoader(),
+          const RepaintBoundary(child: CrescentLoader()),
           const SizedBox(height: 16),
           Text(
             t(context, 'loading'),
@@ -239,9 +248,9 @@ class _QiblaScreenState extends State<QiblaScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.warning_amber_rounded,
-                          color: Colors.orange,
+                          color: AppTheme.currentCaution,
                           size: 24,
                         ),
                         const SizedBox(width: 8),
@@ -249,8 +258,8 @@ class _QiblaScreenState extends State<QiblaScreen>
                           child: Text(
                             t(context, 'noCompassSensor'),
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.orange,
+                            style: TextStyle(
+                              color: AppTheme.currentCaution,
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
                             ),
@@ -348,7 +357,7 @@ class _QiblaScreenState extends State<QiblaScreen>
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color:
-                          AppTheme.currentTextSecondary.withValues(alpha: 0.6),
+                          AppTheme.currentTextMuted,
                       fontSize: 12,
                     ),
                   ),
@@ -457,7 +466,11 @@ class _QiblaScreenState extends State<QiblaScreen>
             turns: _provider.dialTurns,
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
-            child: _buildCompassDial(qiblaBearing, isAligned),
+            // The dial's content only changes with theme/alignment: cache
+            // it in its own layer so rotating doesn't repaint it
+            child: RepaintBoundary(
+              child: _buildCompassDial(qiblaBearing, isAligned),
+            ),
           ),
           // Fixed red pointer at top
           Positioned(
@@ -542,36 +555,22 @@ class _QiblaScreenState extends State<QiblaScreen>
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // Tick marks
-          ...List.generate(72, (index) {
-            final angle = (index * 5) * math.pi / 180;
-            final isMajor = index % 6 == 0;
-            final isCardinal = index % 18 == 0;
-            return Transform.rotate(
-              angle: angle,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: Container(
-                  margin: const EdgeInsets.only(top: 12),
-                  width: isCardinal ? 3 : (isMajor ? 2 : 1),
-                  height: isCardinal ? 20 : (isMajor ? 16 : 8),
-                  color:
-                      isCardinal
-                          ? AppTheme.currentTextPrimary
-                          : (isMajor
-                              ? AppTheme.currentTextPrimary.withValues(alpha: 0.8)
-                              : AppTheme.currentTextSecondary.withValues(alpha: 0.4)),
-                ),
-              ),
-            );
-          }),
+          // Tick marks: one painter instead of 72 rotated containers
+          CustomPaint(
+            size: const Size(280, 280),
+            painter: _DialTicksPainter(
+              cardinal: AppTheme.currentTextPrimary,
+              major: AppTheme.currentTextPrimary.withValues(alpha: 0.8),
+              minor: AppTheme.currentTextSecondary.withValues(alpha: 0.4),
+            ),
+          ),
           // North indicator
-          const Positioned(
+          Positioned(
             top: 38,
             child: Text(
               'N',
               style: TextStyle(
-                color: Colors.red,
+                color: AppTheme.currentCompassNorth,
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
               ),
@@ -604,6 +603,46 @@ class _QiblaScreenState extends State<QiblaScreen>
   }
 }
 
+/// The dial's 72 tick marks (every 5°; longer every 30°, longest at the
+/// cardinal points), painted in one pass.
+class _DialTicksPainter extends CustomPainter {
+  final Color cardinal;
+  final Color major;
+  final Color minor;
+
+  _DialTicksPainter({
+    required this.cardinal,
+    required this.major,
+    required this.minor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.width / 2;
+    final paint = Paint()..strokeCap = StrokeCap.butt;
+    for (var i = 0; i < 72; i++) {
+      final isCardinal = i % 18 == 0;
+      final isMajor = i % 6 == 0;
+      final length = isCardinal ? 20.0 : (isMajor ? 16.0 : 8.0);
+      paint
+        ..color = isCardinal ? cardinal : (isMajor ? major : minor)
+        ..strokeWidth = isCardinal ? 3 : (isMajor ? 2 : 1);
+      final angle = i * 5 * math.pi / 180 - math.pi / 2;
+      final dir = Offset(math.cos(angle), math.sin(angle));
+      canvas.drawLine(
+        center + dir * (radius - 12),
+        center + dir * (radius - 12 - length),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DialTicksPainter old) =>
+      old.cardinal != cardinal || old.major != major || old.minor != minor;
+}
+
 class _TrianglePainter extends CustomPainter {
   final bool isAligned;
 
@@ -613,7 +652,9 @@ class _TrianglePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final paint =
         Paint()
-          ..color = isAligned ? AppTheme.currentActiveGlow : Colors.red
+          ..color = isAligned
+              ? AppTheme.currentActiveGlow
+              : AppTheme.currentCompassNorth
           ..style = PaintingStyle.fill;
 
     final path =

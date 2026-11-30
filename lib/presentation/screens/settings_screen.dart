@@ -227,8 +227,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
+            begin: AlignmentDirectional.topStart,
+            end: AlignmentDirectional.bottomEnd,
             colors: [
               AppTheme.currentActiveGlow.withValues(alpha: 0.15),
               AppTheme.currentActiveGlow.withValues(alpha: 0.05),
@@ -274,7 +274,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               decoration: BoxDecoration(
                 color:
                     AppTheme.isLightMode
-                        ? Colors.grey.shade100
+                        ? AppTheme.inactiveBackground
                         : Colors.white.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: AppTheme.currentDivider),
@@ -411,12 +411,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               const SizedBox(width: 16),
-              Text(
-                t(context, 'language'),
-                style: TextStyle(
-                  color: AppTheme.currentTextPrimary,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w500,
+              Expanded(
+                child: Text(
+                  t(context, 'language'),
+                  style: TextStyle(
+                    color: AppTheme.currentTextPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
             ],
@@ -567,7 +569,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text(
             t(context, 'designedBy'),
             style: TextStyle(
-              color: AppTheme.currentTextSecondary.withValues(alpha: 0.4),
+              color: AppTheme.currentTextMuted,
               fontSize: 12,
             ),
           ),
@@ -587,7 +589,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(t(context, 'couldNotOpenLink')),
-                      backgroundColor: Colors.red,
+                      backgroundColor: AppTheme.isLightMode
+                          ? AppTheme.currentDanger
+                          : const Color(0xFFB71C1C),
                     ),
                   );
                 }
@@ -618,7 +622,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Text(
                         'Anas',
                         style: TextStyle(
-                          color: AppTheme.currentTextSecondary.withValues(alpha: 0.6),
+                          color: AppTheme.currentTextMuted,
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
                         ),
@@ -671,7 +675,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Text(
                   versionLabel,
                   style: TextStyle(
-                    color: AppTheme.currentTextSecondary.withValues(alpha: 0.6),
+                    color: AppTheme.currentTextMuted,
                     fontSize: 14,
                   ),
                 ),
@@ -777,7 +781,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   t(sheetContext, 'developedByHeart'),
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: AppTheme.currentTextSecondary.withValues(alpha: 0.5),
+                    color: AppTheme.currentTextMuted,
                     fontSize: 12,
                   ),
                 ),

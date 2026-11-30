@@ -8,6 +8,7 @@ import 'core/theme/app_theme.dart';
 import 'core/theme/app_theme_provider.dart';
 import 'core/localization/app_locale_controller.dart';
 import 'core/localization/app_locale_provider.dart';
+import 'core/localization/strings.dart';
 import 'presentation/navigation/app_shell.dart';
 import 'package:provider/provider.dart';
 import 'notification_manager.dart';
@@ -88,28 +89,38 @@ void main() async {
   // Initialize PrayerTimes centrally
   await PrayerTimesApiProvider.instance.initialize();
 
+  // Resolve the saved (or device) language BEFORE the first frame, so
+  // English/French users never see an Arabic RTL frame flip to LTR.
+  final localeController = AppLocaleController();
+  await localeController.initialize();
+
   runApp(
     ChangeNotifierProvider.value(
       value: PrayerTimesApiProvider.instance,
-      child: const AdhanApp(),
+      child: AdhanApp(localeController: localeController),
     ),
   );
 }
 
 class AdhanApp extends StatefulWidget {
-  const AdhanApp({super.key});
+  /// Locale controller, ideally already initialized (see [main]).
+  final AppLocaleController? localeController;
+
+  const AdhanApp({super.key, this.localeController});
 
   @override
   State<AdhanApp> createState() => _AdhanAppState();
 }
 
 class _AdhanAppState extends State<AdhanApp> {
-  final AppLocaleController _localeController = AppLocaleController();
+  late final AppLocaleController _localeController =
+      widget.localeController ?? AppLocaleController();
 
   @override
   void initState() {
     super.initState();
-    // Initialize locale from saved preference (ensures native code gets correct language)
+    // No-op when main() already initialized it; otherwise loads the saved
+    // preference (and tells native code the language)
     _localeController.initialize();
     // Listen to theme changes
     AppThemeProvider.instance.addListener(_onThemeChange);
@@ -134,7 +145,8 @@ class _AdhanAppState extends State<AdhanApp> {
         animation: _localeController,
         builder: (context, child) {
           return MaterialApp(
-            title: 'أذان',
+            // Task-switcher label in the app language (صلاتي / Salati)
+            onGenerateTitle: (context) => t(context, 'appName'),
             debugShowCheckedModeBanner: false,
 
             // Locale from controller
@@ -149,14 +161,15 @@ class _AdhanAppState extends State<AdhanApp> {
             ],
 
             // Safe builder: wrap with Directionality + clamp the system font
-            // scale so accessibility XXL fonts can't break fixed rows
+            // scale. Layout tests cover every screen/sheet up to 2.0×
+            // (test/screen_layout_test.dart), Android's largest font size.
             builder: (context, child) {
               final media = MediaQuery.of(context);
               return MediaQuery(
                 data: media.copyWith(
                   textScaler: media.textScaler.clamp(
                     minScaleFactor: 0.85,
-                    maxScaleFactor: 1.3,
+                    maxScaleFactor: 2.0,
                   ),
                 ),
                 child: Directionality(

@@ -70,6 +70,19 @@ void main() {
       expect(parts.combined, '+ 12:00');
     });
 
+    test('negative durations clamp to zero', () {
+      // Previously -90 s rendered as "00:30" (Dart's % is non-negative)
+      expect(
+        formatCountdownParts(const Duration(seconds: -90), sign: '-').time,
+        '00:00',
+      );
+      expect(
+        formatCountdownParts(const Duration(hours: -2, minutes: -5), sign: '')
+            .time,
+        '00:00',
+      );
+    });
+
     test('legacy combined formatter matches parts', () {
       expect(
         formatCountdownWithSign(const Duration(minutes: 7, seconds: 30),

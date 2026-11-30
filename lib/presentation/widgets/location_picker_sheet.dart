@@ -187,7 +187,7 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
           decoration: InputDecoration(
             hintText: t(context, 'searchPlaceholder'),
             hintStyle: TextStyle(
-              color: AppTheme.currentTextSecondary.withValues(alpha: 0.5),
+              color: AppTheme.currentTextMuted,
             ),
             prefixIcon: Icon(
               Icons.search,
@@ -317,7 +317,7 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
               message,
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: AppTheme.currentTextSecondary.withValues(alpha: 0.6),
+                color: AppTheme.currentTextMuted,
                 fontSize: 14,
               ),
             ),

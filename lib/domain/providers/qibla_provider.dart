@@ -470,6 +470,8 @@ class QiblaProvider extends ChangeNotifier with WidgetsBindingObserver {
       _isAligned = false;
     }
     _syncCompass();
+    // Lets the screen stop its alignment ripple when the page is left
+    notifyListeners();
   }
 
   @override

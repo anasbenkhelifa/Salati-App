@@ -202,14 +202,8 @@ class AppOptionTile extends StatelessWidget {
           onChanged: enabled ? onSwitchChanged : null,
           activeThumbColor: AppTheme.currentActiveGlow,
           activeTrackColor: AppTheme.currentActiveGlow.withValues(alpha: 0.3),
-          inactiveThumbColor:
-              AppTheme.isLightMode
-                  ? Colors.grey.shade400
-                  : Colors.white.withValues(alpha: 0.6),
-          inactiveTrackColor:
-              AppTheme.isLightMode
-                  ? Colors.grey.shade300
-                  : Colors.white.withValues(alpha: 0.2),
+          inactiveThumbColor: AppTheme.currentSwitchOffThumb,
+          inactiveTrackColor: AppTheme.currentSwitchOffTrack,
         );
 
       case OptionTileTrailing.custom:
