@@ -491,8 +491,10 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
 
   /// Localized Ramadan status line ("5 days left in Ramadan", ...).
   String _ramadanStatus(BuildContext context, HijriDate date) {
-    final daysRemaining = 30 - date.day; // Ramadan is 29-30 days
-    if (daysRemaining <= 0) return t(context, 'ramadanLastDays');
+    // Ramadan has 29 or 30 days (moon sighting), so from the 29th on it is
+    // "the last days" rather than a count that may be wrong.
+    if (date.day >= 29) return t(context, 'ramadanLastDays');
+    final daysRemaining = 30 - date.day;
     if (daysRemaining == 1) return t(context, 'ramadanOneDayLeft');
     if (daysRemaining == 2) return t(context, 'ramadanTwoDaysLeft');
     if (daysRemaining <= 10) {
@@ -535,7 +537,11 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       bannerColor = Colors.amber;
     } else if (isRamadan) {
       title = t(context, 'ramadanGreeting');
-      subtitle = _ramadanStatus(context, hijriDate);
+      // Laylat al-Qadr (eve of the 27th) falls inside Ramadan: announce it
+      // instead of the routine countdown
+      subtitle = currentEvent == IslamicEvent.laylatAlQadr
+          ? t(context, 'event_laylatAlQadr')
+          : _ramadanStatus(context, hijriDate);
       emoji = '🌙';
       bannerColor = Colors.purple;
     } else {

@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:adhan_app/data/services/islamic_event_service.dart';
+import 'package:adhan_app/data/services/prayer_times_api_service.dart';
 import 'package:adhan_app/core/localization/strings.dart';
 
 /// Every key looked up in the UI must exist in Arabic, English AND French,
@@ -54,17 +56,11 @@ void main() {
       for (var m = 1; m <= 12; m++) {
         expect(keys[lang], contains('hijriMonth$m'));
       }
-      for (final event in [
-        'islamicNewYear', 'ashura', 'mawlid', 'israMiraj', //
-        'ramadanStart', 'laylatAlQadr', 'eidAlFitr', 'eidAlAdha',
-      ]) {
+      // Derived from the enums so a new event/method can't ship unnamed
+      for (final event in IslamicEvent.values.map((e) => e.name)) {
         expect(keys[lang], contains('event_$event'));
       }
-      for (final method in [
-        'mwl', 'isna', 'egypt', 'ummAlQura', 'karachi', 'dubai', 'qatar', //
-        'kuwait', 'singapore', 'tehran', 'turkey', 'algeria', 'france',
-        'jakim',
-      ]) {
+      for (final method in CalculationMethodId.values.map((m) => m.name)) {
         expect(keys[lang], contains('method_$method'));
       }
     }

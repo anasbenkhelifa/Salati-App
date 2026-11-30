@@ -16,6 +16,7 @@ import '../widgets/glass_container.dart';
 import 'controls_screen.dart';
 import '../widgets/rate_app_sheet.dart';
 import '../widgets/salati_logo.dart';
+import '../../data/services/analytics_service.dart';
 import '../widgets/app_sheet.dart';
 
 /// Settings screen with glass setting cards and language switcher
@@ -32,6 +33,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isAdhanTesting = false;
   int _selectedPrayerIndex = 0; // 0=Fajr, 1=Dhuhr, 2=Asr, 3=Maghrib, 4=Isha
   String _appVersion = '';
+  bool _usageDataEnabled = true;
 
   @override
   void initState() {
@@ -40,6 +42,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     // Listen to theme changes to rebuild when theme switches
     AppThemeProvider.instance.addListener(_onThemeChange);
     _loadVersion();
+    AnalyticsService.isUsageDataEnabled().then((v) {
+      if (mounted) setState(() => _usageDataEnabled = v);
+    });
   }
 
   Future<void> _loadVersion() async {
@@ -178,6 +183,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       icon: Icons.star_outline,
                       title: t(context, 'rateApp'),
                       onTap: () => RateAppSheet.show(context),
+                    ),
+                    const SizedBox(height: 12),
+                    // Privacy: anonymous analytics + crash reports opt-out
+                    AppOptionTile.toggle(
+                      icon: Icons.privacy_tip_outlined,
+                      title: t(context, 'usageData'),
+                      subtitle: t(context, 'usageDataDesc'),
+                      value: _usageDataEnabled,
+                      onChanged: (val) async {
+                        HapticFeedback.selectionClick();
+                        setState(() => _usageDataEnabled = val);
+                        await AnalyticsService.instance.setUsageDataEnabled(val);
+                      },
                     ),
                     const SizedBox(height: 12),
                     // About

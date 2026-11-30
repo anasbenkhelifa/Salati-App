@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/localization/strings.dart';
@@ -67,7 +66,9 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
       return;
     }
 
-    _debounceTimer = Timer(const Duration(milliseconds: 400), () {
+    // Nominatim is not an autocomplete service: wait for a pause in typing
+    // (the service additionally spaces requests ≥1 s apart).
+    _debounceTimer = Timer(const Duration(milliseconds: 900), () {
       _performSearch(query, isArabic);
     });
   }
@@ -81,11 +82,10 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
 
     var hasError = false;
     var results = <PlaceResult>[];
+    final lang = AppLocaleProvider.of(context).locale.languageCode;
     try {
-      results = await _searchService.search(query, isArabic: isArabic);
-      // The service reports network failures as an empty list too; tell
-      // "nothing matched" apart from "couldn't reach the search server".
-      if (results.isEmpty) hasError = !await _canReachSearchServer();
+      // Empty list = nothing matched; exception = couldn't search
+      results = await _searchService.searchStrict(query, lang: lang);
     } catch (_) {
       hasError = true;
     }
@@ -99,17 +99,6 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
         _selectedPlace = null;
       }
     });
-  }
-
-  /// Cheap reachability probe (DNS lookup) used only after an empty result.
-  Future<bool> _canReachSearchServer() async {
-    try {
-      final hits = await InternetAddress.lookup('nominatim.openstreetmap.org')
-          .timeout(const Duration(seconds: 3));
-      return hits.isNotEmpty;
-    } catch (_) {
-      return false;
-    }
   }
 
   void _selectPlace(PlaceResult place) {

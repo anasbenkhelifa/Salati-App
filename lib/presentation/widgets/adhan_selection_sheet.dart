@@ -103,19 +103,15 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
     return isArabic ? adhan.nameAr : adhan.name;
   }
 
-  /// Map the service's English error text onto localized messages.
-  String _localizedAddError(String error) {
-    if (error.startsWith('Unsupported format')) {
-      return t(context, 'invalidFormat');
-    }
-    if (error.startsWith('Audio too long')) return t(context, 'fileTooLong');
-    if (error.startsWith('Could not access file')) {
-      return t(context, 'couldNotAccessFile');
-    }
-    if (error.startsWith('Could not read audio')) {
-      return t(context, 'couldNotReadAudio');
-    }
-    return t(context, 'somethingWentWrong');
+  /// The service returns localization keys for its errors.
+  String _localizedAddError(String errorKey) {
+    const known = {
+      'invalidFormat': 'invalidFormat',
+      'fileTooLong': 'fileTooLong',
+      'fileAccessError': 'couldNotAccessFile',
+      'fileReadError': 'couldNotReadAudio',
+    };
+    return t(context, known[errorKey] ?? 'somethingWentWrong');
   }
 
   Widget _buildNotice() {

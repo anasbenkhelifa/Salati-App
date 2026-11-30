@@ -19,6 +19,8 @@ import '../../notification_manager.dart';
 import '../../data/services/analytics_service.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/ui_settings.dart';
+import '../widgets/app_sheet.dart';
+import '../../data/services/prayer_method_resolver.dart';
 
 /// Controls screen with full-screen notification, compass haptics, and theme settings
 class ControlsScreen extends StatefulWidget {
@@ -200,6 +202,24 @@ class _ControlsScreenState extends State<ControlsScreen> {
                         const SizedBox(height: 12),
                         // Prayer Calculation Method
                         _buildPrayerMethodSelector(context),
+                        const SizedBox(height: 12),
+                        // Asr school (Hanafi shadow ×2 vs standard ×1)
+                        _buildAsrSchoolSelector(context),
+                        const SizedBox(height: 12),
+                        // GPS altitude (horizon dip) correction — opt-in
+                        AppOptionTile.toggle(
+                          icon: Icons.terrain_outlined,
+                          title: t(context, 'elevationCorrection'),
+                          subtitle: t(context, 'elevationCorrectionDesc'),
+                          value: PrayerTimesApiProvider
+                              .instance.elevationCorrection,
+                          onChanged: (val) async {
+                            HapticFeedback.selectionClick();
+                            await PrayerTimesApiProvider.instance
+                                .setElevationCorrection(val);
+                            if (mounted) setState(() {});
+                          },
+                        ),
                         const SizedBox(height: 12),
                         // Battery optimization for Adhan reliability
                         AppOptionTile.navigation(
@@ -458,6 +478,90 @@ class _ControlsScreenState extends State<ControlsScreen> {
       title: t(context, 'calcMethod'),
       subtitle: subtitle,
       onTap: () => _showMethodSelector(context, provider),
+    );
+  }
+
+  Widget _buildAsrSchoolSelector(BuildContext context) {
+    final provider = PrayerTimesApiProvider.instance;
+    final school = t(
+      context,
+      provider.madhab == MadhabId.hanafi ? 'asrHanafi' : 'asrShafi',
+    );
+    return AppOptionTile.navigation(
+      icon: Icons.wb_twilight_outlined,
+      title: t(context, 'asrSchool'),
+      subtitle: provider.isManualMadhab
+          ? school
+          : '${t(context, 'asrSchoolAuto')} · $school',
+      onTap: () => _showAsrSchoolSelector(context, provider),
+    );
+  }
+
+  void _showAsrSchoolSelector(
+    BuildContext context,
+    PrayerTimesApiProvider provider,
+  ) {
+    HapticFeedback.lightImpact();
+    Future<void> choose(BuildContext sheetContext, MadhabId madhab,
+        {required bool manual}) async {
+      HapticFeedback.lightImpact();
+      Navigator.pop(sheetContext);
+      await provider.setMadhab(madhab, isManual: manual);
+      if (mounted) setState(() {});
+    }
+
+    AppSheet.show(
+      context,
+      builder: (sheetContext) => AppSheet(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SheetHandle(),
+            SheetHeader(
+              icon: Icons.wb_twilight_outlined,
+              title: t(sheetContext, 'asrSchool'),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                child: Column(
+                  children: [
+                    _buildMethodOption(
+                      context: sheetContext,
+                      title: t(sheetContext, 'asrSchoolAuto'),
+                      isSelected: !provider.isManualMadhab,
+                      onTap: () => choose(
+                        sheetContext,
+                        PrayerMethodResolver.resolveMadhab(
+                            provider.isoCountryCode),
+                        manual: false,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _buildMethodOption(
+                      context: sheetContext,
+                      title: t(sheetContext, 'asrShafi'),
+                      isSelected: provider.isManualMadhab &&
+                          provider.madhab == MadhabId.shafi,
+                      onTap: () =>
+                          choose(sheetContext, MadhabId.shafi, manual: true),
+                    ),
+                    const SizedBox(height: 8),
+                    _buildMethodOption(
+                      context: sheetContext,
+                      title: t(sheetContext, 'asrHanafi'),
+                      isSelected: provider.isManualMadhab &&
+                          provider.madhab == MadhabId.hanafi,
+                      onTap: () =>
+                          choose(sheetContext, MadhabId.hanafi, manual: true),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
