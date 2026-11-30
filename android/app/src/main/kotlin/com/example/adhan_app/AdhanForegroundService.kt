@@ -132,18 +132,6 @@ class AdhanForegroundService : Service() {
     private val prayerNamesAr = arrayOf("الفجر", "الظهر", "العصر", "المغرب", "العشاء")
     private val prayerNamesFr = arrayOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
     
-    // Hijri month names (Arabic)
-    private val hijriMonthsAr = arrayOf(
-        "محرم", "صفر", "ربيع الأول", "ربيع الثاني",
-        "جمادى الأولى", "جمادى الآخرة", "رجب", "شعبان",
-        "رمضان", "شوال", "ذو القعدة", "ذو الحجة"
-    )
-    private val hijriMonthsEn = arrayOf(
-        "Muharram", "Safar", "Rabi' al-Awwal", "Rabi' al-Thani",
-        "Jumada al-Awwal", "Jumada al-Thani", "Rajab", "Sha'ban",
-        "Ramadan", "Shawwal", "Dhu al-Qi'dah", "Dhu al-Hijjah"
-    )
-    
     /**
      * The countdown itself is drawn by the system (notification chronometer),
      * so the notification is only re-posted when its state changes (next
@@ -374,24 +362,11 @@ class AdhanForegroundService : Service() {
     // ==================== ADHAN PLAYBACK ====================
     
     /**
-     * Check if an occurrence is muted in SharedPreferences
-     */
-    fun isOccurrenceMuted(occurrenceKey: String): Boolean {
-        return prefs.getBoolean("flutter.muted_occurrence_$occurrenceKey", false)
-    }
-    
-    /**
      * Start Adhan playback with notification
      */
     fun startAdhanPlayback(prayerName: String, prayerTime: String, isArabic: Boolean, occurrenceKey: String, adhanPath: String = "assets/audio/adhan.mp3", isAsset: Boolean = true) {
         Log.d(TAG, "startAdhanPlayback: $prayerName at $prayerTime, key=$occurrenceKey, path=$adhanPath, isAsset=$isAsset")
         
-        // Check if this occurrence is muted
-        if (isOccurrenceMuted(occurrenceKey)) {
-            Log.d(TAG, "Occurrence $occurrenceKey is muted, skipping playback")
-            return
-        }
-
         // Guard: adhan already playing — reject duplicate trigger from any source
         if (isAdhanPlaying) {
             Log.d(TAG, "Adhan already playing ($currentOccurrenceKey), ignoring duplicate trigger for $occurrenceKey")
@@ -931,11 +906,8 @@ class AdhanForegroundService : Service() {
             else -> "$prayerEmoji Time for $currentPrayerName Prayer"
         }
         
-        val body = if (currentIsArabic) {
-            "⁧$currentPrayerTime⁩"
-        } else {
-            "$currentPrayerTime"
-        }
+        val shownTime = TimeLabels.format(this, currentPrayerTime ?: "", currentLanguageCode)
+        val body = if (currentIsArabic) "⁧$shownTime⁩" else shownTime
         
         val subText = when (currentLanguageCode) {
             "ar" -> "زر الصوت أو «إيقاف» لإيقاف الأذان"
@@ -1106,78 +1078,10 @@ class AdhanForegroundService : Service() {
         )
     }
 
-    /**
-     * Get Hijri date string for TODAY by reading Flutter's per-date JSON cache.
-     *
-     * Flutter's HijriDateService pre-fetches the next 7 days and stores each as:
-     *   key:   "flutter.hijri_date_YYYY-MM-DD"
-     *   value: JSON with fields day, month, year, monthNameAr, monthNameEn
-     *
-     * Reading today's entry directly means we always show the correct date even
-     * when the Flutter engine hasn't run for days, because the pre-fetch put the
-     * data there in advance.
-     *
-     * Fallback chain:
-     *   1. Today's per-date JSON cache entry   ← NEW primary source
-     *   2. Recent pre-formatted display string  (cached_hijri_display_ar/en)
-     *   3. Crude Gregorian → Hijri approximation
-     */
-    private fun getHijriDateString(isArabic: Boolean): String {
-        // --- 1. Primary: read today's per-date JSON cache entry ---
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val todayKey = sdf.format(Date())
-        val perDateJson = prefs.getString("flutter.hijri_date_$todayKey", null)
+    /** Today's Hijri date (Flutter cache → ICU Umm al-Qura fallback). */
+    private fun getHijriDateString(isArabic: Boolean): String =
+        HijriText.format(HijriText.today(this), isArabic)
 
-        if (!perDateJson.isNullOrBlank()) {
-            try {
-                val json = org.json.JSONObject(perDateJson)
-                val day   = json.optInt("day", 0)
-                val month = json.optInt("month", 0)
-                val year  = json.optInt("year", 0)
-                if (day > 0 && month > 0 && year > 0) {
-                    val monthName = if (isArabic) {
-                        json.optString("monthNameAr", hijriMonthsAr.getOrElse(month - 1) { "" })
-                    } else {
-                        json.optString("monthNameEn", hijriMonthsEn.getOrElse(month - 1) { "" })
-                    }
-                    Log.d(TAG, "getHijriDateString: per-date cache hit for $todayKey → $day $monthName $year")
-                    return if (isArabic) "\u200F$day $monthName $year\u200F"
-                           else          "$day $monthName $year AH"
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "getHijriDateString: failed to parse per-date JSON for $todayKey: ${e.message}")
-            }
-        } else {
-            Log.d(TAG, "getHijriDateString: no per-date cache for $todayKey, trying display strings")
-        }
-
-        // --- 2. Fallback: pre-formatted display strings (written by Flutter for today) ---
-        val cachedTimestamp = prefs.getLong("flutter.cached_hijri_updated_at", 0L)
-        val now = System.currentTimeMillis()
-        val cacheAgeMs = now - cachedTimestamp
-        val maxCacheAgeMs = 36 * 60 * 60 * 1000L // 36 hours
-
-        if (cacheAgeMs < maxCacheAgeMs && cachedTimestamp > 0) {
-            val displayKey = if (isArabic) "flutter.cached_hijri_display_ar" else "flutter.cached_hijri_display_en"
-            val cachedDisplay = prefs.getString(displayKey, null)
-            if (!cachedDisplay.isNullOrBlank()) {
-                Log.d(TAG, "getHijriDateString: display string fallback (age: ${cacheAgeMs / 1000}s)")
-                return cachedDisplay
-            }
-        } else if (cachedTimestamp > 0) {
-            Log.d(TAG, "getHijriDateString: display string is stale (age: ${cacheAgeMs / 1000}s)")
-        }
-
-        // --- 3. Last resort: crude Gregorian → Hijri approximation ---
-        Log.w(TAG, "getHijriDateString: no cache at all, using approximation")
-        val calendar = Calendar.getInstance()
-        val approxYear = ((calendar.get(Calendar.YEAR) - 622) * 33 / 32)
-        val approxDay  = calendar.get(Calendar.DAY_OF_MONTH)
-        val monthName  = if (isArabic) hijriMonthsAr[6] else hijriMonthsEn[6]
-        return if (isArabic) "\u200F$approxDay $monthName $approxYear\u200F"
-               else          "$approxDay $monthName $approxYear AH"
-    }
-    
     /**
      * Compute prayer status: name, time, countdown, color indicator.
      * Works on absolute instants, so Isha after midnight, DST days and a
@@ -1265,21 +1169,9 @@ class AdhanForegroundService : Service() {
         }
     }
     
-    /**
-     * Format a location wall-clock "HH:mm" for display (12h, Latin digits).
-     */
-    private fun formatPrayerTime(label: String, isArabic: Boolean): String {
-        val parts = label.trim().split(":")
-        val hour = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: return label
-        val minute = parts.getOrNull(1)?.trim()?.split(" ")?.get(0)?.toIntOrNull() ?: return label
-        val hour12 = if (hour > 12) hour - 12 else if (hour == 0) 12 else hour
-        val period = if (isArabic) {
-            if (hour >= 12) "م" else "ص"
-        } else {
-            if (hour >= 12) "PM" else "AM"
-        }
-        return String.format(Locale.US, "%d:%02d %s", hour12, minute, period)
-    }
+    /** Location wall-clock "HH:mm" → phone's 12/24-hour style, Latin digits. */
+    private fun formatPrayerTime(label: String, isArabic: Boolean): String =
+        TimeLabels.format(this, label, if (isArabic) "ar" else (prefs.getString("flutter.app_language", "en") ?: "en"))
 
     private fun buildNotification(content: LiveContent): Notification {
         val openAppIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {

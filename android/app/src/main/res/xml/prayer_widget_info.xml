@@ -1,12 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The countdown is a self-ticking Chronometer and the widget is rebased by
+     alarms at every prayer time, midnight, boot and clock/timezone changes,
+     so the periodic update is only a safety net (Android clamps anything
+     below 30 min anyway). previewLayout gives launchers (Android 12+) a
+     live-looking picker preview instead of the app icon. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/prayer_widget"
+    android:previewLayout="@layout/prayer_widget"
     android:minWidth="250dp"
     android:minHeight="110dp"
+    android:minResizeWidth="180dp"
+    android:minResizeHeight="90dp"
     android:targetCellWidth="4"
     android:targetCellHeight="2"
     android:resizeMode="horizontal|vertical"
-    android:updatePeriodMillis="300000"
-    android:widgetCategory="home_screen"
+    android:updatePeriodMillis="3600000"
+    android:widgetCategory="home_screen|keyguard"
     android:previewImage="@mipmap/ic_launcher"
     android:description="@string/widget_description" />

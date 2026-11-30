@@ -100,22 +100,25 @@ class AdhanSelectionService extends ChangeNotifier {
 
       final file = result.files.first;
       if (file.path == null) {
-        return 'Could not access file';
+        return 'fileAccessError';
       }
 
-      // Validate extension
+      // Validate extension. Files picked through a content provider may
+      // arrive without one; they're accepted if they decode as audio below.
       final extension = file.extension?.toLowerCase() ?? '';
-      if (!supportedExtensions.contains(extension)) {
-        return 'Unsupported format. Use: ${supportedExtensions.join(", ")}';
+      if (extension.isNotEmpty && !supportedExtensions.contains(extension)) {
+        return 'invalidFormat';
       }
 
-      // Validate duration
-      final duration = await _getAudioDuration(file.path!);
-      if (duration == null) {
-        return 'Could not read audio file';
+      // Validate it decodes, and the duration when known (some VBR files
+      // report none — that's fine, they still play)
+      final probe = await _probeAudio(file.path!);
+      if (!probe.readable) {
+        return 'fileReadError';
       }
-      if (duration > maxDuration) {
-        return 'Audio too long (max 5 minutes)';
+      final duration = probe.duration;
+      if (duration != null && duration > maxDuration) {
+        return 'fileTooLong';
       }
 
       // Copy to app storage
@@ -125,18 +128,19 @@ class AdhanSelectionService extends ChangeNotifier {
         await adhansDir.create(recursive: true);
       }
 
-      final fileName =
-          'custom_${DateTime.now().millisecondsSinceEpoch}.$extension';
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = 'custom_$stamp.${extension.isEmpty ? 'audio' : extension}';
       final destPath = '${adhansDir.path}/$fileName';
       await File(file.path!).copy(destPath);
+      // Drop file_picker's temporary cache copy
+      try {
+        await FilePicker.platform.clearTemporaryFiles();
+      } catch (_) {}
 
       // Create adhan option
-      final displayName = file.name.replaceAll(
-        RegExp(r'\.[^.]+$'),
-        '',
-      ); // Remove extension
+      final displayName = file.name.replaceAll(RegExp(r'\.[^.]+$'), '');
       final adhanOption = AdhanOption(
-        id: 'custom_${DateTime.now().millisecondsSinceEpoch}',
+        id: 'custom_$stamp',
         name: displayName,
         nameAr: displayName,
         filePath: destPath,
@@ -150,7 +154,8 @@ class AdhanSelectionService extends ChangeNotifier {
       notifyListeners();
       return null; // Success
     } catch (e) {
-      return 'Error: ${e.toString()}';
+      debugPrint('[AdhanSelectionService] addCustomAdhan failed: $e');
+      return 'adhanAddError';
     }
   }
 
@@ -186,16 +191,16 @@ class AdhanSelectionService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Get audio duration using just_audio
-  Future<Duration?> _getAudioDuration(String filePath) async {
+  /// Whether [filePath] decodes as audio, and its duration if known.
+  Future<({bool readable, Duration? duration})> _probeAudio(String filePath) async {
     final player = AudioPlayer();
     try {
       final duration = await player.setFilePath(filePath);
-      await player.dispose();
-      return duration;
+      return (readable: true, duration: duration);
     } catch (_) {
+      return (readable: false, duration: null);
+    } finally {
       await player.dispose();
-      return null;
     }
   }
 

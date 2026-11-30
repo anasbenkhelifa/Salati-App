@@ -45,16 +45,17 @@ object PrayerTimeNotifier {
             val lang = NativePrefs.flutter(context).getString("flutter.app_language", "ar") ?: "ar"
             ensureChannels(context, lang)
             val idx = prayerId.coerceIn(0, 4)
+            val shown = TimeLabels.format(context, timeLabel, lang)
             val name = if (lang == "ar") namesAr[idx] else namesEn[idx]
             val title = when {
-                late && lang == "ar" -> "دخل وقت صلاة $name ($timeLabel)"
-                late && lang == "fr" -> "L'heure de $name est passée ($timeLabel)"
-                late -> "$name time began at $timeLabel"
+                late && lang == "ar" -> "دخل وقت صلاة $name ($shown)"
+                late && lang == "fr" -> "L'heure de $name a commencé à $shown"
+                late -> "$name time began at $shown"
                 lang == "ar" -> "حان وقت صلاة $name"
                 lang == "fr" -> "C'est l'heure de $name"
                 else -> "It's time for $name"
             }
-            val body = if (late) "" else timeLabel
+            val body = if (late) "" else shown
 
             val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

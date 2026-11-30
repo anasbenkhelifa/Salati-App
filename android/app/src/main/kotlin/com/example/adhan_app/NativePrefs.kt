@@ -88,7 +88,7 @@ object NativePrefs {
                 wanted += "flutter.pre_adhan_$it"
                 wanted += "flutter.pre_adhan_minutes_$it"
             }
-            dateKeys.forEach { wanted += "flutter.hijri_date_$it" }
+            wanted += "flutter.hijri_offset"
 
             val editor = dst.edit().clear()
             for ((key, value) in src.all) {
@@ -102,12 +102,14 @@ object NativePrefs {
                 }
             }
 
-            // Only the next few days of the (large) multi-day prayer cache
-            src.getString("flutter.cached_prayer_times_by_date", null)?.let { json ->
-                val all = JSONObject(json)
-                val slice = JSONObject()
-                for (k in dateKeys) all.optJSONObject(k)?.let { slice.put(k, it) }
-                editor.putString("flutter.cached_prayer_times_by_date", slice.toString())
+            // Only the next few days of the (large) multi-day caches
+            for (cacheKey in listOf("flutter.cached_prayer_times_by_date", "flutter.hijri_by_date")) {
+                src.getString(cacheKey, null)?.let { json ->
+                    val all = JSONObject(json)
+                    val slice = JSONObject()
+                    for (k in dateKeys) all.optJSONObject(k)?.let { slice.put(k, it) }
+                    editor.putString(cacheKey, slice.toString())
+                }
             }
             editor.apply()
         } catch (e: Exception) {

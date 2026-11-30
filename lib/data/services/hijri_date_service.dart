@@ -81,9 +81,11 @@ class HijriDate {
 class HijriDateService {
   /// Fetch Hijri date natively for a given Gregorian date
   Future<HijriDate?> getHijriDate(DateTime gregorianDate) async {
+    // The hijri package keeps its locale in a global; extract the localized
+    // strings eagerly per locale and restore whatever was set before, so
+    // other HijriCalendar users (e.g. the calendar sheet) aren't affected.
+    final previousLanguage = HijriCalendar.language;
     try {
-      // Bug 3 Fix: The hijri package uses a global singleton for locale.
-      // We MUST extract the localized string eagerly BEFORE switching the locale.
       HijriCalendar.setLocal('ar');
       final hijriAr = HijriCalendar.fromDate(gregorianDate);
       final monthNameAr = hijriAr.getLongMonthName();
@@ -100,10 +102,12 @@ class HijriDateService {
         monthNameAr: monthNameAr,
         monthNameEn: monthNameEn,
         weekdayAr: weekdayAr,
-        weekdayEn: DateFormat('EEEE').format(gregorianDate),
+        weekdayEn: DateFormat('EEEE', 'en_US').format(gregorianDate),
       );
     } catch (e) {
       return null;
+    } finally {
+      HijriCalendar.setLocal(previousLanguage);
     }
   }
 
@@ -135,56 +139,56 @@ class HijriDateService {
   Future<HijriDate?> getAdjustedHijriDate(DateTime gregorianDate) async {
     final offsetDays = await getHijriOffset();
     // Mathematically, adjusting the Gregorian input by N days shifts the resulting Hijri date by N days
-    final adjustedGregorian = gregorianDate.add(Duration(days: offsetDays));
+    // Calendar-day arithmetic (Duration(days:) is 23/25 h across DST)
+    final adjustedGregorian = DateTime(gregorianDate.year,
+        gregorianDate.month, gregorianDate.day + offsetDays, 12);
     return getHijriDate(adjustedGregorian);
   }
 
-  /// Number of days of Hijri dates to pre-cache for the native Android side.
-  /// Matches the 30-day prayer times cache so both stay accurate offline
-  /// for the same window.
-  static const int daysToCacheAhead = 30;
+  /// Number of days of Hijri dates to pre-cache for the native Android side
+  /// (same window as the multi-day prayer-time cache).
+  static const int daysToCacheAhead = 180;
 
-  /// Cache the next [daysToCacheAhead] days of Hijri dates to SharedPreferences.
-  /// Bug 4 Fix: The native Android Foreground Service relies entirely on this cache being present
-  /// (under flutter.hijri_date_YYYY-MM-DD keys). Without it, the Android service falls back to a
-  /// crude mathematical Gregorian->Hijri converter that breaks and reads as 2 months behind.
+  /// Single-key map {yyyy-MM-dd: {day, month, year, monthNameAr, monthNameEn}}
+  /// read natively (live notification title, widget). One write instead of
+  /// one pref per day.
+  static const String byDateKey = 'hijri_by_date';
+
+  static String _dateKey(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  /// Cache the next [daysToCacheAhead] days of (offset-adjusted) Hijri dates
+  /// for the native side, which has no Hijri calendar of its own.
   Future<void> cacheUpcomingDays() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final now = DateTime.now();
+      final offsetDays = await getHijriOffset();
 
-      // Prune per-date entries for days that have already passed so the
-      // prefs file doesn't grow forever (each refresh writes 30 new keys).
-      final todayKey =
-          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-      for (final key in prefs.getKeys()) {
-        if (key.startsWith('hijri_date_') &&
-            key.substring('hijri_date_'.length).compareTo(todayKey) < 0) {
-          await prefs.remove(key);
-        }
+      final byDate = <String, Map<String, dynamic>>{};
+      for (int i = -1; i < daysToCacheAhead; i++) {
+        final date = DateTime(now.year, now.month, now.day + i, 12);
+        final hijriDate = await getHijriDate(
+          DateTime(date.year, date.month, date.day + offsetDays, 12),
+        );
+        if (hijriDate == null) continue;
+        byDate[_dateKey(date)] = {
+          'day': hijriDate.day,
+          'month': hijriDate.month,
+          'year': hijriDate.year,
+          'monthNameAr': hijriDate.monthNameAr,
+          'monthNameEn': hijriDate.monthNameEn,
+        };
+      }
+      await prefs.setString(byDateKey, jsonEncode(byDate));
+
+      // Remove the legacy one-key-per-day entries (superseded by the map)
+      for (final key in prefs.getKeys().toList()) {
+        if (key.startsWith('hijri_date_')) await prefs.remove(key);
       }
 
-      // Write precisely formatted JSON strings identically to the old UmmahAPI format
-      for (int i = 0; i < daysToCacheAhead; i++) {
-        final date = now.add(Duration(days: i));
-        final key = 'hijri_date_${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-
-        final hijriDate = await getAdjustedHijriDate(date);
-        if (hijriDate != null) {
-          final jsonString = jsonEncode({
-            'day': hijriDate.day,
-            'month': hijriDate.month,
-            'year': hijriDate.year,
-            'monthNameAr': hijriDate.monthNameAr,
-            'monthNameEn': hijriDate.monthNameEn,
-          });
-          await prefs.setString(key, jsonString);
-        }
-      }
-
-      // Keep legacy timestamp for Android fallback mechanics
       await prefs.setInt('cached_hijri_updated_at', DateTime.now().millisecondsSinceEpoch);
-      debugPrint('[HijriDateService] Pre-cached $daysToCacheAhead days of Hijri dates for native Android Service');
+      debugPrint('[HijriDateService] Cached ${byDate.length} days of Hijri dates');
     } catch (e) {
       debugPrint('[HijriDateService] Error caching upcoming Hijri days: $e');
     }

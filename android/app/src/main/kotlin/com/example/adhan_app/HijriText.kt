@@ -1,0 +1,77 @@
+package com.example.adhan_app
+
+import android.content.Context
+import android.icu.util.IslamicCalendar
+import android.icu.util.ULocale
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Today's Hijri date for native surfaces (live notification title, widget).
+ *
+ * Source order:
+ *  1. `flutter.hijri_by_date` — Flutter's offset-adjusted cache (same
+ *     numbers the app shows);
+ *  2. legacy per-day `flutter.hijri_date_YYYY-MM-DD` keys (older app versions);
+ *  3. ICU's Umm al-Qura calendar + the user's Hijri offset — always correct to
+ *     the same table, instead of the old fabricated "Rajab" fallback.
+ */
+object HijriText {
+    private val monthsAr = arrayOf(
+        "محرم", "صفر", "ربيع الأول", "ربيع الثاني",
+        "جمادى الأولى", "جمادى الآخرة", "رجب", "شعبان",
+        "رمضان", "شوال", "ذو القعدة", "ذو الحجة"
+    )
+    private val monthsEn = arrayOf(
+        "Muharram", "Safar", "Rabi' al-Awwal", "Rabi' al-Thani",
+        "Jumada al-Awwal", "Jumada al-Thani", "Rajab", "Sha'ban",
+        "Ramadan", "Shawwal", "Dhu al-Qi'dah", "Dhu al-Hijjah"
+    )
+
+    data class Parts(val day: Int, val month: Int, val year: Int, val monthNameAr: String, val monthNameEn: String)
+
+    fun today(context: Context): Parts {
+        val prefs = NativePrefs.flutter(context)
+        val key = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+        fun parse(json: JSONObject?): Parts? {
+            if (json == null) return null
+            val d = json.optInt("day", 0)
+            val m = json.optInt("month", 0)
+            val y = json.optInt("year", 0)
+            if (d <= 0 || m !in 1..12 || y <= 0) return null
+            return Parts(
+                d, m, y,
+                json.optString("monthNameAr", "").ifEmpty { monthsAr[m - 1] },
+                json.optString("monthNameEn", "").ifEmpty { monthsEn[m - 1] }
+            )
+        }
+
+        try {
+            prefs.getString("flutter.hijri_by_date", null)?.let { all ->
+                parse(JSONObject(all).optJSONObject(key))?.let { return it }
+            }
+            prefs.getString("flutter.hijri_date_$key", null)?.let { one ->
+                parse(JSONObject(one))?.let { return it }
+            }
+        } catch (_: Exception) {
+        }
+
+        // ICU fallback (API 24+), honouring the user's day offset
+        val offset = try { prefs.getLong("flutter.hijri_offset", 0L).toInt() } catch (_: Exception) { 0 }
+        val greg = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, offset) }
+        val ic = IslamicCalendar(ULocale("en@calendar=islamic-umalqura"))
+        ic.calculationType = IslamicCalendar.CalculationType.ISLAMIC_UMALQURA
+        ic.timeInMillis = greg.timeInMillis
+        val m = ic.get(IslamicCalendar.MONTH) + 1
+        return Parts(ic.get(IslamicCalendar.DAY_OF_MONTH), m, ic.get(IslamicCalendar.YEAR), monthsAr[m - 1], monthsEn[m - 1])
+    }
+
+    /** Display string: Arabic "3 رجب 1447" (with RLM marks) or "3 Rajab 1447 AH". */
+    fun format(parts: Parts, isArabic: Boolean): String =
+        if (isArabic) "‏${parts.day} ${parts.monthNameAr} ${parts.year}‏"
+        else "${parts.day} ${parts.monthNameEn} ${parts.year} AH"
+}

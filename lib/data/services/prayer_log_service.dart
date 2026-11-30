@@ -43,7 +43,7 @@ class PrayerLogService {
     final now = DateTime.now();
     final result = <Map<String, bool>>[];
     for (int i = days - 1; i >= 0; i--) {
-      result.add(await loadDay(now.subtract(Duration(days: i))));
+      result.add(await loadDay(DateTime(now.year, now.month, now.day - i)));
     }
     return result;
   }
@@ -73,7 +73,7 @@ class PrayerLogService {
 
     // Past 7 days: unmarked → missed
     for (int i = 1; i <= 7; i++) {
-      final day = now.subtract(Duration(days: i));
+      final day = DateTime(now.year, now.month, now.day - i);
       if (dateKey(day).compareTo(since) < 0) break;
       final log = await loadDay(day);
       var changed = false;
@@ -163,7 +163,7 @@ class PrayerLogService {
     while (!day.isAfter(end)) {
       final log = await loadDay(day);
       total += log.values.where((v) => v).length;
-      day = day.add(const Duration(days: 1));
+      day = DateTime(day.year, day.month, day.day + 1);
     }
     return total;
   }
@@ -176,7 +176,7 @@ class PrayerLogService {
     // Today counts only when complete
     if (isDayComplete(await loadDay(now))) streak++;
     for (int i = 1; i <= 365; i++) {
-      final day = await loadDay(now.subtract(Duration(days: i)));
+      final day = await loadDay(DateTime(now.year, now.month, now.day - i));
       if (isDayComplete(day)) {
         streak++;
       } else {

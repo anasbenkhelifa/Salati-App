@@ -1,5 +1,6 @@
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -21,6 +22,35 @@ class AnalyticsService {
     }
   }
 
+  // ── Consent ────────────────────────────────────────────────────
+
+  static const String usageDataKey = 'usage_data_enabled';
+
+  /// Whether the user allows anonymous usage statistics + crash reports.
+  static Future<bool> isUsageDataEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(usageDataKey) ?? true;
+  }
+
+  /// Persist and apply the user's choice to Analytics and Crashlytics.
+  Future<void> setUsageDataEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(usageDataKey, enabled);
+    await applyUsageDataPreference();
+  }
+
+  /// Apply the saved choice (call once Firebase is initialized).
+  Future<void> applyUsageDataPreference() async {
+    final enabled = await isUsageDataEnabled();
+    if (Firebase.apps.isEmpty) return;
+    try {
+      await _analytics?.setAnalyticsCollectionEnabled(enabled);
+      await FirebaseCrashlytics.instance.setCrashlyticsCollectionEnabled(enabled);
+    } catch (e) {
+      debugPrint('[Analytics] Could not apply usage-data preference: $e');
+    }
+  }
+
   // ── App Lifecycle ──────────────────────────────────────────────
 
   /// Log when the app is opened
@@ -33,7 +63,7 @@ class AnalyticsService {
   Future<void> setUserProperties() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final theme = prefs.getString('app_theme_mode') ?? 'islamicGreen';
+      final theme = prefs.getString('app_theme_mode') ?? 'islamic';
       final lang = prefs.getString('app_language') ?? 'ar';
       final liveNotif = prefs.getInt('live_notification_mode') ?? 1;
       final maxVol = prefs.getBool('max_volume_override') ?? false;

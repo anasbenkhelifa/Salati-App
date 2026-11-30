@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 12+ backup + device-transfer rules. Same intent as backup_rules:
-     keep user settings + prayer journal, drop the throwaway update APK. -->
+     keep user settings + prayer journal, drop the throwaway update APK.
+     Custom adhan audio is excluded from cloud backup only (25 MB quota —
+     exceeding it skips the entire backup); a direct device transfer has no
+     such limit, so it keeps them. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="updates/" />
+        <exclude domain="root" path="app_flutter/custom_adhans/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="updates/" />

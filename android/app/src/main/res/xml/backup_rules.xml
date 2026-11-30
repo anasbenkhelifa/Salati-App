@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android <12 auto-backup (allowBackup=true).
      Backs up user data (theme, language, prayer journal/streaks) so it
-     survives a device migration. Excludes the downloaded update APK — it's
-     throwaway and large, and a stale copy must never be restored/installed. -->
+     survives a device migration. Excludes:
+     - the downloaded update APK (throwaway, large; must never be restored)
+     - custom adhan audio: Auto Backup has a 25 MB quota and SILENTLY SKIPS
+       THE WHOLE BACKUP (journal included) when it is exceeded. Restored
+       selections pointing at a missing file fall back to the default adhan. -->
 <full-backup-content>
     <exclude domain="file" path="updates/" />
+    <exclude domain="root" path="app_flutter/custom_adhans/" />
 </full-backup-content>

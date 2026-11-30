@@ -286,7 +286,7 @@ class PrayerTimesCacheService {
   }
 
   /// Save the multi-day prayer times map:
-  /// { 'yyyy-MM-dd': {'Fajr': 'HH:mm', ..., 'FajrMs': <epoch ms>, ...} }
+  /// `{ 'yyyy-MM-dd': {'Fajr': 'HH:mm', ..., 'FajrMs': epochMs, ...} }`
   ///
   /// The `*Ms` entries are absolute instants (DST-safe, timezone-safe); the
   /// HH:mm strings are display-only wall-clock times at the prayer location.

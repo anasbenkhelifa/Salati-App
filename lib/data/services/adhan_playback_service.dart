@@ -137,14 +137,14 @@ class AdhanPlaybackService {
   /// Vibrate only (no sound)
   Future<void> _vibrateOnly() async {
     try {
-      final hasVibrator = await Vibration.hasVibrator() ?? false;
+      final hasVibrator = await Vibration.hasVibrator();
       if (!hasVibrator) {
         debugPrint('[AdhanPlaybackService] Device has no vibrator');
         return;
       }
 
       final hasAmplitudeControl =
-          await Vibration.hasAmplitudeControl() ?? false;
+          await Vibration.hasAmplitudeControl();
 
       if (hasAmplitudeControl) {
         await Vibration.vibrate(

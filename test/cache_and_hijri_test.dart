@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hijri/hijri_calendar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:adhan_app/data/services/prayer_times_api_service.dart';
 import 'package:adhan_app/data/services/prayer_times_cache_service.dart';
@@ -103,25 +105,41 @@ void main() {
       expect(adjusted.year, shifted.year);
     });
 
-    test('cacheUpcomingDays writes 30 per-date keys for the native side',
+    test('cacheUpcomingDays writes one date-keyed map for the native side',
         () async {
       await hijri.cacheUpcomingDays();
       final prefs = await SharedPreferences.getInstance();
 
-      final keys =
-          prefs.getKeys().where((k) => k.startsWith('hijri_date_')).toList();
-      expect(keys.length, HijriDateService.daysToCacheAhead);
+      final raw = prefs.getString(HijriDateService.byDateKey);
+      expect(raw, isNotNull);
+      final map = jsonDecode(raw!) as Map<String, dynamic>;
+      // yesterday + today + the look-ahead window
+      expect(map.length, HijriDateService.daysToCacheAhead + 1);
 
-      // Today's entry must exist and parse as the expected JSON shape
       final now = DateTime.now();
       final todayKey =
-          'hijri_date_${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-      expect(prefs.getString(todayKey), isNotNull);
-      expect(prefs.getString(todayKey), contains('"monthNameAr"'));
+          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final today = map[todayKey] as Map<String, dynamic>;
+      expect(today['monthNameAr'], isNotEmpty);
+      expect(today['day'], inInclusiveRange(1, 30));
       expect(prefs.getInt('cached_hijri_updated_at'), isNotNull);
     });
 
-    test('cacheUpcomingDays prunes stale past-date entries', () async {
+    test('cacheUpcomingDays honours the user offset', () async {
+      await hijri.setHijriOffset(1);
+      await hijri.cacheUpcomingDays();
+      final prefs = await SharedPreferences.getInstance();
+      final map = jsonDecode(prefs.getString(HijriDateService.byDateKey)!)
+          as Map<String, dynamic>;
+      final now = DateTime.now();
+      final todayKey =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final expected = await hijri.getAdjustedHijriDate(now);
+      expect(map[todayKey]['day'], expected!.day);
+      expect(map[todayKey]['month'], expected.month);
+    });
+
+    test('cacheUpcomingDays removes legacy per-date keys', () async {
       SharedPreferences.setMockInitialValues({
         'hijri_date_2020-01-01': '{"day":6,"month":5,"year":1441}',
       });
@@ -130,10 +148,14 @@ void main() {
       await hijri.cacheUpcomingDays();
       final prefs = await SharedPreferences.getInstance();
 
-      expect(prefs.getString('hijri_date_2020-01-01'), isNull,
-          reason: 'stale per-date entries must be pruned');
-      final keys = prefs.getKeys().where((k) => k.startsWith('hijri_date_'));
-      expect(keys.length, HijriDateService.daysToCacheAhead);
+      expect(prefs.getKeys().where((k) => k.startsWith('hijri_date_')), isEmpty);
+    });
+
+    test('getHijriDate does not leak the hijri package locale', () async {
+      HijriCalendar.setLocal('ar');
+      await hijri.getHijriDate(DateTime(2026, 3, 1));
+      expect(HijriCalendar.language, 'ar');
+      HijriCalendar.setLocal('en');
     });
   });
 }

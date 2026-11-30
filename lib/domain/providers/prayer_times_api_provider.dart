@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:isolate';
 import 'package:flutter/widgets.dart';
-import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -65,7 +64,6 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   String _requestUrl = '';
   String _deviceTimezone = '';
   bool _isFromCache = false;
-  bool _cacheIsToday = false;
   String? _prayerTimesDate;
   Timer? _midnightTimer;
 
@@ -323,7 +321,6 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     _lastUpdatedAt = cached.updatedAt;
     _response = cached.prayerTimes;
     _isFromCache = true;
-    _cacheIsToday = cached.isToday;
     _prayerTimesDate = cached.prayerTimesDate;
     _state = PrayerDataState.success;
 
@@ -654,10 +651,8 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       );
 
       // Save qibla direction
-      if (qiblaResponse != null) {
-        _cacheService.saveQiblaDirection(
-          (qiblaResponse as QiblaResponse).direction,
-        );
+      if (qiblaResponse is QiblaResponse) {
+        _cacheService.saveQiblaDirection(qiblaResponse.direction);
       }
 
       // Reinitialize Qibla so it picks up the new location/direction
@@ -850,8 +845,8 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       AdhanAlarmService.scheduleAllAlarms();
 
       // Update Qibla provider
-      if (qiblaResponse != null) {
-        final dir = (qiblaResponse as QiblaResponse).direction;
+      if (qiblaResponse is QiblaResponse) {
+        final dir = qiblaResponse.direction;
         _cacheService.saveQiblaDirection(dir);
         QiblaProvider.instance?.refreshFromNewLocation(
           position.latitude,

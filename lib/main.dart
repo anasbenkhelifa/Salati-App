@@ -49,6 +49,9 @@ void main() async {
   }
 
   if (firebaseReady) {
+    // Respect the user's "Share anonymous usage data" choice
+    await AnalyticsService.instance.applyUsageDataPreference();
+
     // Crashlytics. These handlers only see errors that were CAUGHT by the
     // framework/zone (the app keeps running), so they are non-fatal —
     // recording them as fatal inflated the crash rate. Real crashes are

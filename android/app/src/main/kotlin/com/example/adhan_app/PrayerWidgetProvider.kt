@@ -74,28 +74,12 @@ class PrayerWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    /** Today's Hijri date from Flutter's per-date cache, or "". */
-    private fun hijriDateString(
-        prefs: SharedPreferences,
-        isArabic: Boolean
-    ): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val json = prefs.getString(
-            "flutter.hijri_date_${sdf.format(Date())}", null
-        ) ?: return ""
-        return try {
-            val o = JSONObject(json)
-            val day = o.optInt("day", 0)
-            val year = o.optInt("year", 0)
-            val month =
-                if (isArabic) o.optString("monthNameAr", "")
-                else o.optString("monthNameEn", "")
-            if (day > 0 && month.isNotEmpty()) "$day $month $year" else ""
-        } catch (e: Exception) {
-            ""
-        }
+    /** Today's Hijri date (day month year, no "AH" to save space). */
+    private fun hijriDateString(context: Context, isArabic: Boolean): String {
+        val p = HijriText.today(context)
+        return "${p.day} ${if (isArabic) p.monthNameAr else p.monthNameEn} ${p.year}"
     }
-    
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -120,7 +104,7 @@ class PrayerWidgetProvider : AppWidgetProvider() {
         val views = RemoteViews(context.packageName, R.layout.prayer_widget)
 
         // Hijri date (top-right)
-        views.setTextViewText(R.id.hijri_date, hijriDateString(prefs, isArabic))
+        views.setTextViewText(R.id.hijri_date, hijriDateString(context, isArabic))
         views.setTextViewText(R.id.next_prayer_label, nextPrayerLabel(lang))
 
         try {
@@ -160,7 +144,7 @@ class PrayerWidgetProvider : AppWidgetProvider() {
                         nameIds[i],
                         if (isArabic) prayerNamesAr[prayer] ?: prayer else prayer
                     )
-                    views.setTextViewText(timeIds[i], rowDay.labels[i])
+                    views.setTextViewText(timeIds[i], TimeLabels.format(context, rowDay.labels[i], lang, withPeriod = false))
                     views.setTextColor(nameIds[i], if (isNext) GOLD else SOFT_WHITE)
                     views.setTextColor(timeIds[i], if (isNext) GOLD else WHITE)
                     views.setInt(
@@ -173,7 +157,7 @@ class PrayerWidgetProvider : AppWidgetProvider() {
                 val displayName = if (isArabic) prayerNamesAr[nextPrayer] ?: nextPrayer else nextPrayer
                 views.setTextViewText(R.id.prayer_emoji, prayerEmojis[nextPrayer] ?: "🕌")
                 views.setTextViewText(R.id.prayer_name, displayName)
-                views.setTextViewText(R.id.prayer_time, rowDay.labels[nextIndex])
+                views.setTextViewText(R.id.prayer_time, TimeLabels.format(context, rowDay.labels[nextIndex], lang))
 
                 // Live countdown: Chronometer ticks by itself in the
                 // launcher — base = uptime when the prayer arrives
@@ -222,18 +206,5 @@ class PrayerWidgetProvider : AppWidgetProvider() {
         )
         views.setTextViewText(R.id.prayer_time, "--:--")
         views.setViewVisibility(R.id.countdown_chrono, android.view.View.GONE)
-    }
-
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        
-        // Handle home_widget update broadcast
-        if (intent.action == "es.antonborri.home_widget.action.UPDATE") {
-            val appWidgetManager = AppWidgetManager.getInstance(context)
-            val appWidgetIds = appWidgetManager.getAppWidgetIds(
-                android.content.ComponentName(context, PrayerWidgetProvider::class.java)
-            )
-            onUpdate(context, appWidgetManager, appWidgetIds)
-        }
     }
 }

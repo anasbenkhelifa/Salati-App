@@ -1,6 +1,7 @@
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Background/terminated FCM handler. Must be a top-level function annotated
 /// with @pragma('vm:entry-point'). "Notification" messages (what the Firebase
@@ -32,7 +33,12 @@ class PushNotificationService {
   static const String channelName = 'Announcements';
   static const String channelDescription =
       'Updates and announcements from Salati';
-  static const int _notificationId = 4001;
+  // Each announcement gets its own id in 4400–4499 so a second message
+  // doesn't silently replace the first (ids elsewhere: 1001-1002 live,
+  // 3001 Kahf, 3100+ pre-adhan, 4100-4114 journal, 4201-4203 summaries,
+  // 4300+ prayer time).
+  static int _notificationIdFor(RemoteMessage m) =>
+      4400 + ((m.messageId ?? '${m.sentTime}').hashCode & 0x7fffffff) % 100;
 
   bool _initialized = false;
 
@@ -82,13 +88,22 @@ class PushNotificationService {
       FirebaseMessaging.onMessage.listen(_showForeground);
 
       // Subscribe to a broadcast topic so console campaigns targeting the "all"
-      // topic reach every install (token / "all users" targeting also works).
-      await _fcm.subscribeToTopic('all');
+      // topic reach every install. Re-subscribing is idempotent server-side,
+      // so do it weekly rather than on every launch.
+      final prefs = await SharedPreferences.getInstance();
+      final last = prefs.getInt('fcm_topic_subscribed_at') ?? 0;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - last > const Duration(days: 7).inMilliseconds) {
+        await _fcm.subscribeToTopic('all');
+        await prefs.setInt('fcm_topic_subscribed_at', now);
+      }
 
-      final token = await _fcm.getToken();
-      debugPrint('[Push] ===== FCM TOKEN =====');
-      debugPrint('[Push] $token');
-      debugPrint('[Push] =====================');
+      // The token identifies this device: only print it in debug builds
+      // (debugPrint is NOT stripped from release logcat).
+      if (kDebugMode) {
+        final token = await _fcm.getToken();
+        debugPrint('[Push] FCM token: $token');
+      }
     } catch (e) {
       debugPrint('[Push] Initialization failed: $e');
     }
@@ -99,7 +114,7 @@ class PushNotificationService {
     if (notification == null) return; // data-only message: nothing to display
     debugPrint('[Push] Foreground message: ${notification.title}');
     await _local.show(
-      _notificationId,
+      _notificationIdFor(message),
       notification.title,
       notification.body,
       const NotificationDetails(

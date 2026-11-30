@@ -41,3 +41,10 @@
 
 # Ignore missing classes from deferred components (not used)
 -dontwarn io.flutter.embedding.engine.deferredcomponents.**
+
+# Strip verbose/debug logging from release builds (the live-notification and
+# alarm paths log a lot; warnings/errors are kept for bug reports)
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}
