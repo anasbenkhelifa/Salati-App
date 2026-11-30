@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/localization/strings.dart';
@@ -49,13 +50,19 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
     super.dispose();
   }
 
+  /// Incremented per search; responses from an older search are dropped so
+  /// a slow earlier request can't overwrite newer results.
+  int _searchSeq = 0;
+
   void _onSearchChanged(String query, bool isArabic) {
     _debounceTimer?.cancel();
 
     if (query.trim().isEmpty) {
+      _searchSeq++; // invalidate anything in flight
       setState(() {
         _results = [];
         _hasError = false;
+        _isLoading = false;
       });
       return;
     }
@@ -66,28 +73,42 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
   }
 
   Future<void> _performSearch(String query, bool isArabic) async {
+    final seq = ++_searchSeq;
     setState(() {
       _isLoading = true;
       _hasError = false;
     });
 
+    var hasError = false;
+    var results = <PlaceResult>[];
     try {
-      final results = await _searchService.search(query, isArabic: isArabic);
-      if (mounted) {
-        setState(() {
-          _results = results;
-          _isLoading = false;
-          _hasError = results.isEmpty && query.isNotEmpty;
-        });
+      results = await _searchService.search(query, isArabic: isArabic);
+      // The service reports network failures as an empty list too; tell
+      // "nothing matched" apart from "couldn't reach the search server".
+      if (results.isEmpty) hasError = !await _canReachSearchServer();
+    } catch (_) {
+      hasError = true;
+    }
+
+    if (!mounted || seq != _searchSeq) return; // stale response
+    setState(() {
+      _results = results;
+      _isLoading = false;
+      _hasError = hasError;
+      if (_selectedPlace != null && !_results.contains(_selectedPlace)) {
+        _selectedPlace = null;
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-          _hasError = true;
-          _results = [];
-        });
-      }
+    });
+  }
+
+  /// Cheap reachability probe (DNS lookup) used only after an empty result.
+  Future<bool> _canReachSearchServer() async {
+    try {
+      final hits = await InternetAddress.lookup('nominatim.openstreetmap.org')
+          .timeout(const Duration(seconds: 3));
+      return hits.isNotEmpty;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -121,7 +142,10 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
               SheetHeader(
                 icon: Icons.location_on,
                 title: t(context, 'selectLocation'),
+                // Keyboard up: slim header leaves room for results + Confirm
+                compact: MediaQuery.viewInsetsOf(context).bottom > 0,
                 trailing: IconButton(
+                  tooltip: t(context, 'close'),
                   icon: Icon(
                     Icons.close,
                     color: AppTheme.currentTextSecondary,
@@ -214,16 +238,16 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
   }
 
   Widget _buildResultsList(BuildContext context, bool isArabic) {
-    if (_hasError && _results.isEmpty) {
+    final hasQuery = _searchController.text.trim().isNotEmpty;
+
+    if (_hasError && _results.isEmpty && hasQuery) {
       return _buildEmptyState(
         icon: Icons.wifi_off_rounded,
-        message: _searchController.text.isEmpty
-            ? ''
-            : t(context, 'searchRequiresInternet'),
+        message: t(context, 'searchRequiresInternet'),
       );
     }
 
-    if (_results.isEmpty && _searchController.text.isNotEmpty && !_isLoading) {
+    if (_results.isEmpty && hasQuery && !_isLoading) {
       return _buildEmptyState(
         icon: Icons.search_off_rounded,
         message: t(context, 'noResults'),
@@ -263,9 +287,23 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
 
   Widget _buildEmptyState({required IconData icon, required String message}) {
     if (message.isEmpty) return const SizedBox.shrink();
-    return Center(
+    // Scrollable so the hint never overflows when the keyboard leaves only
+    // a sliver of space for the results area.
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Center(child: _emptyStateContent(icon, message)),
+        ),
+      ),
+    );
+  }
+
+  Widget _emptyStateContent(IconData icon, String message) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Container(
             width: 72,

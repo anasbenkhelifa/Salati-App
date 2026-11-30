@@ -1,11 +1,9 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../core/tour/tour_key_registry.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/localization/strings.dart';
 import '../../core/localization/western_digits.dart';
-import '../../core/localization/app_locale_provider.dart';
 import '../../domain/providers/qibla_provider.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/crescent_loader.dart';
@@ -20,28 +18,28 @@ class QiblaScreen extends StatefulWidget {
 }
 
 class _QiblaScreenState extends State<QiblaScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  final QiblaProvider _provider = QiblaProvider();
-  double _currentDialTurns = 0;
+    with SingleTickerProviderStateMixin {
+  /// Shared provider: AppShell activates it only while this page is shown,
+  /// and it pauses the sensor itself when the app goes to the background.
+  final QiblaProvider _provider = QiblaProvider.instance!;
 
-  // Alignment moment: ripple animation + one-shot haptic on lock-on
+  // Alignment moment: ripple animation while locked on the Qibla
   late final AnimationController _pulseController;
   bool _wasAligned = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
     );
+    _provider.addListener(_onProviderUpdate);
     _initializeQibla();
   }
 
   Future<void> _initializeQibla() async {
     await _provider.initialize();
-    _provider.addListener(_onProviderUpdate);
 
     // If no location was cached on first try, the Prayer Times provider might
     // still be loading. Retry after a short delay.
@@ -51,56 +49,53 @@ class _QiblaScreenState extends State<QiblaScreen>
       if (mounted &&
           (_provider.state == QiblaDataState.noLocationCached ||
               _provider.state == QiblaDataState.loading)) {
-        debugPrint('[QiblaScreen] Retrying initialization...');
         await _provider.initialize();
-        if (mounted) setState(() {});
       }
     }
   }
 
   void _onProviderUpdate() {
-    if (mounted) {
-      // Alignment moment: haptic confirmation + start/stop the ripple
-      final aligned = _provider.isAligned;
-      if (aligned && !_wasAligned) {
-        HapticFeedback.mediumImpact();
-        _pulseController.repeat();
-      } else if (!aligned && _wasAligned) {
-        _pulseController.stop();
-        _pulseController.reset();
-      }
-      _wasAligned = aligned;
+    if (!mounted) return;
+    // Alignment moment: start/stop the ripple (the provider owns the single
+    // haptic pulse, honouring the user's Compass haptics setting)
+    final aligned = _provider.isAligned;
+    if (aligned && !_wasAligned && !_reduceMotion) {
+      _pulseController.repeat();
+    } else if (!aligned && _wasAligned) {
+      _pulseController.stop();
+      _pulseController.reset();
+    }
+    _wasAligned = aligned;
+    setState(() {});
+  }
 
-      setState(() {
-        _currentDialTurns = _provider.dialRotationRadians / (2 * math.pi);
-      });
+  /// System "remove animations": no ripple rings.
+  bool _reduceMotion = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_reduceMotion && _pulseController.isAnimating) {
+      _pulseController
+        ..stop()
+        ..reset();
     }
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Notify provider about app lifecycle changes
-    _provider.onAppLifecycleChanged(state);
-  }
-
-  @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _pulseController.dispose();
     _provider.removeListener(_onProviderUpdate);
-    _provider.dispose();
+    _pulseController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final localeController = AppLocaleProvider.of(context);
-    final isArabic = localeController.isArabic;
-
     return SafeArea(
       child: Column(
         children: [
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
           Text(
             t(context, 'qibla'),
             style: TextStyle(
@@ -109,7 +104,7 @@ class _QiblaScreenState extends State<QiblaScreen>
               fontWeight: FontWeight.bold,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Text(
             t(context, 'qiblaDirectionSubtitle'),
             style: TextStyle(
@@ -117,29 +112,42 @@ class _QiblaScreenState extends State<QiblaScreen>
               fontSize: 14,
             ),
           ),
-          Expanded(child: _buildContent(context, isArabic)),
+          Expanded(child: _buildContent(context)),
         ],
       ),
     );
   }
 
-  Widget _buildContent(BuildContext context, bool isArabic) {
+  Widget _buildContent(BuildContext context) {
     switch (_provider.state) {
       case QiblaDataState.loading:
-        return _buildLoadingState(isArabic);
+        return _buildLoadingState();
       case QiblaDataState.noLocationCached:
-        return _buildNoLocationState(context, isArabic);
+        return _buildMessageState(
+          icon: Icons.location_off,
+          title: t(context, 'locationNotSet'),
+          message: t(context, 'locationNotSetDesc'),
+        );
       case QiblaDataState.noQiblaCached:
-        return _buildNoQiblaState(context, isArabic);
+        return _buildMessageState(
+          icon: Icons.explore_off_rounded,
+          title: t(context, 'qiblaUnavailable'),
+          message: t(context, 'qiblaUnavailableDesc'),
+        );
       case QiblaDataState.error:
-        return _buildErrorState(context, isArabic);
+        return _buildMessageState(
+          icon: Icons.error_outline,
+          title: t(context, 'error'),
+          message: t(context, _provider.errorMessage ?? 'somethingWentWrong'),
+        );
       case QiblaDataState.noCompass:
+        return _buildNoCompassState(context);
       case QiblaDataState.success:
-        return _buildSuccessState(context, isArabic);
+        return _buildSuccessState(context);
     }
   }
 
-  Widget _buildLoadingState(bool isArabic) {
+  Widget _buildLoadingState() {
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -158,18 +166,23 @@ class _QiblaScreenState extends State<QiblaScreen>
     );
   }
 
-  /// No location cached - user needs to set up via Prayer Times
-  Widget _buildNoLocationState(BuildContext context, bool isArabic) {
-    return Center(
+  /// Centered icon + title + explanation, scrollable on very short screens.
+  Widget _buildMessageState({
+    required IconData icon,
+    required String title,
+    required String message,
+  }) {
+    return _CenteredScroll(
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.location_off, size: 64, color: AppTheme.iconSecondary),
+            Icon(icon, size: 64, color: AppTheme.iconSecondary),
             const SizedBox(height: 16),
             Text(
-              t(context, 'locationNotSet'),
+              title,
+              textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppTheme.currentTextPrimary,
                 fontSize: 18,
@@ -178,7 +191,7 @@ class _QiblaScreenState extends State<QiblaScreen>
             ),
             const SizedBox(height: 8),
             Text(
-              t(context, 'locationNotSetDesc'),
+              message,
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppTheme.currentTextSecondary.withValues(alpha: 0.7),
@@ -191,180 +204,186 @@ class _QiblaScreenState extends State<QiblaScreen>
     );
   }
 
-  /// Location cached but no qibla cached (offline)
-  Widget _buildNoQiblaState(BuildContext context, bool isArabic) {
-    return Center(
+  /// Qibla bearing as "101°" (true north, Western digits).
+  String get _bearingDegrees =>
+      westernDigits('${(_provider.qiblaBearing ?? 0).round() % 360}');
+
+  /// No usable magnetometer: show the numeric bearing and how to use it.
+  Widget _buildNoCompassState(BuildContext context) {
+    return _CenteredScroll(
       child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.wifi_off, size: 64, color: AppTheme.iconSecondary),
-            const SizedBox(height: 16),
-            Text(
-              t(context, 'noConnection'),
-              style: TextStyle(
-                color: AppTheme.currentTextPrimary,
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.explore_off_rounded,
+                size: 56,
+                color: AppTheme.currentTextSecondary.withValues(alpha: 0.5),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              t(context, 'noConnectionDesc'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppTheme.currentTextSecondary.withValues(alpha: 0.7),
-                fontSize: 14,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildErrorState(BuildContext context, bool isArabic) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.error_outline, size: 64, color: AppTheme.iconSecondary),
-            const SizedBox(height: 16),
-            Text(
-              t(context, 'error'),
-              style: const TextStyle(
-                color: Colors.red,
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _provider.errorMessage ?? t(context, 'error'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppTheme.currentTextSecondary.withValues(alpha: 0.7),
-                fontSize: 14,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSuccessState(BuildContext context, bool isArabic) {
-    return Column(
-      children: [
-        Expanded(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 600),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_provider.hasCompass) ...[
-                    _buildAnimatedCompass(context, isArabic),
-                    const SizedBox(height: 24),
-                    Text(
-                      isArabic
-                          ? 'حرّك الهاتف بشكل ∞ للمعايرة'
-                          : 'Move phone in ∞ motion to calibrate',
-                      style: TextStyle(
-                        color: AppTheme.currentTextSecondary.withValues(alpha: 0.5),
-                        fontSize: 12,
-                      ),
-                    ),
-                  ] else ...[
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 32),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.explore_off_rounded,
-                            size: 64,
-                            color: AppTheme.currentTextSecondary.withValues(alpha: 0.5),
-                          ),
-                          const SizedBox(height: 24),
-                          Container(
-                            padding: const EdgeInsets.all(20),
-                            decoration: BoxDecoration(
-                              color: AppTheme.currentActiveGlow.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: AppTheme.currentActiveGlow.withValues(alpha: 0.3),
-                                width: 1,
-                              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: AppTheme.currentActiveGlow.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: AppTheme.currentActiveGlow.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.warning_amber_rounded,
+                          color: Colors.orange,
+                          size: 24,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            t(context, 'noCompassSensor'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.orange,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
                             ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    const Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 24),
-                                    const SizedBox(width: 8),
-                                    Flexible(
-                                      child: Text(
-                                        isArabic ? 'البوصلة غير متوفرة' : 'No Compass Sensor',
-                                        style: const TextStyle(
-                                          color: Colors.orange,
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  isArabic
-                                      ? 'جهازك لا يحتوي على مستشعر بوصلة مغناطيسية. الاتجاه المعروض ثابت ولا يتفاعل مع الحركة.'
-                                      : 'Your device lacks a magnetic compass sensor. The displayed bearing is static and will not react to movement.',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: AppTheme.currentTextSecondary,
-                                    fontSize: 14,
-                                    height: 1.5,
-                                  ),
-                                ),
-                              ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    // The bearing itself, large: the one number the user
+                    // needs to find the Qibla with a hand compass.
+                    Semantics(
+                      label: tf(context, 'qiblaBearingFromNorth', {
+                        'deg': _bearingDegrees,
+                      }),
+                      excludeSemantics: true,
+                      child: Column(
+                        children: [
+                          Text(
+                            '$_bearingDegrees°',
+                            style: AppTheme.displayDigits(
+                              fontSize: 44,
+                              color: AppTheme.currentActiveGlow,
+                            ),
+                          ),
+                          Text(
+                            tf(context, 'qiblaBearingFromNorth', {
+                              'deg': _bearingDegrees,
+                            }),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: AppTheme.currentTextPrimary,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ],
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    Text(
+                      t(context, 'noCompassGuidance'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: AppTheme.currentTextSecondary,
+                        fontSize: 14,
+                        height: 1.5,
+                      ),
+                    ),
                   ],
-                ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
-      ],
+      ),
     );
   }
 
-  Widget _buildAnimatedCompass(BuildContext context, bool isArabic) {
+  Widget _buildSuccessState(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Size the dial from the space actually available (landscape and
+        // short screens included), leaving room for the two hint lines.
+        const textBlock = 76.0;
+        final fit = math.min(
+          constraints.maxWidth - 48,
+          constraints.maxHeight - textBlock,
+        );
+        final dialSize = fit.clamp(120.0, 280.0);
+
+        return _CenteredScroll(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildAnimatedCompass(context, dialSize),
+                const SizedBox(height: 20),
+                Text(
+                  tf(context, 'qiblaBearingFromNorth', {
+                    'deg': _bearingDegrees,
+                  }),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppTheme.currentTextSecondary.withValues(alpha: 0.8),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Text(
+                    t(context, 'calibrateHint'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color:
+                          AppTheme.currentTextSecondary.withValues(alpha: 0.6),
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildAnimatedCompass(BuildContext context, double dialSize) {
     final qiblaBearing = _provider.qiblaBearing ?? 0;
     final isAligned = _provider.isAligned;
     final headingDeg = _provider.headingDegrees;
 
-    // Scale the fixed 280dp dial down on small screens (never up)
-    final shortest = MediaQuery.of(context).size.shortestSide;
-    final dialSize = math.min(280.0, shortest - 96);
-
-    return SizedBox(
-      key: TourKeyRegistry.instance.compassDialKey,
-      width: dialSize,
-      height: dialSize,
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: _buildCompassStack(qiblaBearing, isAligned, headingDeg),
+    return Semantics(
+      liveRegion: isAligned,
+      label: isAligned
+          ? t(context, 'qiblaAligned')
+          : tf(context, 'qiblaDialSemantics', {
+              'heading': westernDigits('$headingDeg'),
+              'qibla': _bearingDegrees,
+            }),
+      excludeSemantics: true,
+      child: SizedBox(
+        key: TourKeyRegistry.instance.compassDialKey,
+        width: dialSize,
+        height: dialSize,
+        // The dial is drawn at a fixed 280dp and scaled down to fit.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: _buildCompassStack(qiblaBearing, isAligned, headingDeg),
+        ),
       ),
     );
   }
@@ -434,7 +453,8 @@ class _QiblaScreenState extends State<QiblaScreen>
             ),
           // Animated rotating compass dial
           AnimatedRotation(
-            turns: _currentDialTurns,
+            // Unwrapped heading: crossing north turns 2°, not a full spin
+            turns: _provider.dialTurns,
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
             child: _buildCompassDial(qiblaBearing, isAligned),
@@ -618,5 +638,25 @@ class _TrianglePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _TrianglePainter oldDelegate) {
     return oldDelegate.isAligned != isAligned;
+  }
+}
+
+/// Centers [child] vertically when it fits and scrolls when it doesn't
+/// (landscape, split-screen, large fonts).
+class _CenteredScroll extends StatelessWidget {
+  final Widget child;
+
+  const _CenteredScroll({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Center(child: child),
+        ),
+      ),
+    );
   }
 }

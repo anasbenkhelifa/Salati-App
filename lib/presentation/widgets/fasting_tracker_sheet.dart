@@ -9,9 +9,10 @@ import '../../core/localization/strings.dart';
 import '../../core/localization/western_digits.dart';
 import '../../core/localization/app_locale_provider.dart';
 import 'app_sheet.dart';
+import 'tap_target.dart';
 
 /// Ramadan fasting tracker: tap a day to mark it fasted. Stored locally
-/// per Hijri year ('fasting_log_<year>'), fully offline.
+/// per Hijri year (`fasting_log_<year>`), fully offline.
 class FastingTrackerSheet extends StatefulWidget {
   const FastingTrackerSheet({super.key});
 
@@ -110,7 +111,7 @@ class _FastingTrackerSheetState extends State<FastingTrackerSheet> {
               icon: Icons.nights_stay,
               title: t(context, 'fastingTracker'),
               subtitle: westernDigits(
-                isArabic ? 'رمضان $_hijriYear' : 'Ramadan $_hijriYear',
+                tf(context, 'ramadanYear', {'year': _hijriYear}),
               ),
             ),
             Flexible(
@@ -164,7 +165,16 @@ class _FastingTrackerSheetState extends State<FastingTrackerSheet> {
     final isToday = day == _todayDay;
     final isFuture = _todayDay > 0 && day > _todayDay;
 
-    return GestureDetector(
+    // 42dp visual, 48dp touch target; a checkbox for screen readers
+    return TapTarget(
+      child: Semantics(
+        checked: fasted,
+        enabled: !isFuture,
+        label: westernDigits(tf(context, 'fastingDayLabel', {'day': day})),
+        excludeSemantics: true,
+        onTap: isFuture ? null : () => _toggle(day),
+        child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () => _toggle(day),
       child: AnimatedContainer(
         duration: AppMotion.fast,
@@ -195,11 +205,7 @@ class _FastingTrackerSheetState extends State<FastingTrackerSheet> {
                 ? Icon(
                     Icons.check,
                     size: 18,
-                    color: AppTheme.currentAccentGradient.colors.first
-                                .computeLuminance() >
-                            0.5
-                        ? Colors.black87
-                        : Colors.white,
+                    color: AppTheme.currentOnAccentGradient,
                   )
                 : Text(
                     westernDigits('$day'),
@@ -211,6 +217,8 @@ class _FastingTrackerSheetState extends State<FastingTrackerSheet> {
                     ),
                   ),
           ),
+        ),
+      ),
         ),
       ),
     );

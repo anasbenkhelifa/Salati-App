@@ -9,7 +9,6 @@ import '../../core/localization/app_locale_provider.dart';
 import '../../core/tour/tour_key_registry.dart';
 import '../../core/tour/app_tour_service.dart';
 import '../../domain/providers/qibla_provider.dart';
-import '../../domain/providers/live_notification_provider.dart';
 import '../../data/services/adhan_alarm_service.dart';
 import '../../data/services/notification_service.dart';
 import '../widgets/app_option_tile.dart';
@@ -17,8 +16,9 @@ import '../../data/services/prayer_times_api_service.dart';
 import '../../domain/providers/prayer_times_api_provider.dart';
 import '../navigation/app_shell.dart';
 import '../../notification_manager.dart';
-import 'package:provider/provider.dart';
 import '../../data/services/analytics_service.dart';
+import '../widgets/glass_container.dart';
+import '../widgets/ui_settings.dart';
 
 /// Controls screen with full-screen notification, compass haptics, and theme settings
 class ControlsScreen extends StatefulWidget {
@@ -43,8 +43,9 @@ class _ControlsScreenState extends State<ControlsScreen> {
     super.initState();
     // Load initial state from provider
     _loadSettings();
-    // Listen to provider changes
+    // Listen to provider changes (compass haptics toggle)
     QiblaProvider.instance?.addListener(_onProviderChange);
+    QiblaProvider.instance?.loadSettings();
     AppThemeProvider.instance.addListener(_onThemeChange);
   }
 
@@ -83,6 +84,8 @@ class _ControlsScreenState extends State<ControlsScreen> {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (context) => _ThemeSelectorSheet(),
     );
   }
@@ -92,8 +95,15 @@ class _ControlsScreenState extends State<ControlsScreen> {
     final localeController = AppLocaleProvider.of(context);
     final isArabic = localeController.isArabic;
 
-    return Directionality(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: AppTheme.systemOverlayStyle,
+      child: Directionality(
       textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+      // Static gradient background: glass cards are translucent fills, no
+      // per-card BackdropFilter (they'd re-blur on every scroll frame)
+      child: GlassStyle(
+      isBlurLayer: false,
+      isContentLayer: true,
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: Container(
@@ -123,6 +133,7 @@ class _ControlsScreenState extends State<ControlsScreen> {
                             setState(() => _journalEnabled = val);
                             final prefs = await SharedPreferences.getInstance();
                             await prefs.setBool('prayer_journal_enabled', val);
+                            UiSettings.notifyChanged();
                             await NotificationService().syncPrayedReminders();
                           },
                         ),
@@ -154,6 +165,19 @@ class _ControlsScreenState extends State<ControlsScreen> {
                             // Reschedule all alarms to add/remove pre-adhan reminders
                             await AdhanAlarmService.rescheduleAllAlarms();
                             AnalyticsService.instance.logPreAdhanToggled(val);
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Compass haptics (Qibla alignment pulse + ticks)
+                        AppOptionTile.toggle(
+                          icon: Icons.vibration,
+                          title: t(context, 'compassHaptics'),
+                          subtitle: t(context, 'compassHapticsDesc'),
+                          value: QiblaProvider.instance?.compassHapticsEnabled ??
+                              true,
+                          onChanged: (val) {
+                            HapticFeedback.selectionClick();
+                            QiblaProvider.instance?.setCompassHaptics(val);
                           },
                         ),
                         const SizedBox(height: 12),
@@ -205,6 +229,7 @@ class _ControlsScreenState extends State<ControlsScreen> {
                             });
                           },
                         ),
+                        const SizedBox(height: 24),
                       ],
                     ),
                   ),
@@ -213,6 +238,8 @@ class _ControlsScreenState extends State<ControlsScreen> {
             ),
           ),
         ),
+      ),
+      ),
       ),
     );
   }
@@ -235,6 +262,8 @@ class _ControlsScreenState extends State<ControlsScreen> {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder:
           (context) => StatefulBuilder(
             builder: (context, setModalState) {
@@ -251,6 +280,8 @@ class _ControlsScreenState extends State<ControlsScreen> {
                   ),
                 ),
                 child: SafeArea(
+                  top: false,
+                  child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -294,6 +325,7 @@ class _ControlsScreenState extends State<ControlsScreen> {
                       const SizedBox(height: 24),
                     ],
                   ),
+                  ),
                 ),
               );
             },
@@ -308,7 +340,10 @@ class _ControlsScreenState extends State<ControlsScreen> {
     StateSetter setModalState,
   ) {
     final isSelected = _liveNotifMode == mode;
-    return InkWell(
+    return Semantics(
+      selected: isSelected,
+      button: true,
+      child: InkWell(
       onTap: () {
         HapticFeedback.lightImpact();
         setModalState(() => _liveNotifMode = mode);
@@ -361,6 +396,7 @@ class _ControlsScreenState extends State<ControlsScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -379,10 +415,12 @@ class _ControlsScreenState extends State<ControlsScreen> {
       child: Row(
         children: [
           // Back button
+          // arrow_back_ios mirrors itself under RTL (matchTextDirection)
           IconButton(
             onPressed: () => Navigator.of(context).pop(),
+            tooltip: t(context, 'back'),
             icon: Icon(
-              isArabic ? Icons.arrow_forward_ios : Icons.arrow_back_ios,
+              Icons.arrow_back_ios,
               color: AppTheme.currentTextPrimary,
             ),
           ),
@@ -408,20 +446,12 @@ class _ControlsScreenState extends State<ControlsScreen> {
 
   Widget _buildPrayerMethodSelector(BuildContext context) {
     final provider = PrayerTimesApiProvider.instance;
-    final isArabic = AppLocaleProvider.of(context).isArabic;
 
     // Determine subtitle
-    String subtitle = '';
-    if (!provider.isManualMethod) {
-      final methodName =
-          isArabic ? provider.method.nameAr : provider.method.nameEn;
-      subtitle = t(
-        context,
-        'calcMethodAuto',
-      ).replaceAll('{method}', methodName);
-    } else {
-      subtitle = isArabic ? provider.method.nameAr : provider.method.nameEn;
-    }
+    final methodName = _methodName(context, provider.method);
+    final subtitle = provider.isManualMethod
+        ? methodName
+        : t(context, 'calcMethodAuto').replaceAll('{method}', methodName);
 
     return AppOptionTile.navigation(
       icon: Icons.calculate_outlined,
@@ -431,12 +461,15 @@ class _ControlsScreenState extends State<ControlsScreen> {
     );
   }
 
+  /// Calculation method name in the app language.
+  static String _methodName(BuildContext context, CalculationMethodId method) =>
+      t(context, 'method_${method.name}');
+
   void _showMethodSelector(
     BuildContext context,
     PrayerTimesApiProvider provider,
   ) {
     HapticFeedback.lightImpact();
-    final isArabic = AppLocaleProvider.of(context).isArabic;
 
     showModalBottomSheet(
       context: context,
@@ -481,9 +514,11 @@ class _ControlsScreenState extends State<ControlsScreen> {
                 const SizedBox(height: 16),
                 Expanded(
                   child: ListView(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 8,
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      8,
+                      20,
+                      8 + MediaQuery.paddingOf(context).bottom,
                     ),
                     children: [
                       // Automatic Option
@@ -511,7 +546,7 @@ class _ControlsScreenState extends State<ControlsScreen> {
                           padding: const EdgeInsets.only(bottom: 8.0),
                           child: _buildMethodOption(
                             context: context,
-                            title: isArabic ? method.nameAr : method.nameEn,
+                            title: _methodName(context, method),
                             isSelected:
                                 provider.isManualMethod &&
                                 provider.method == method,
@@ -541,7 +576,10 @@ class _ControlsScreenState extends State<ControlsScreen> {
     required bool isSelected,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      child: GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
@@ -600,120 +638,126 @@ class _ControlsScreenState extends State<ControlsScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 }
 
-/// Theme selector bottom sheet with Apple-style cards
+/// Theme selector bottom sheet with Apple-style cards. Cards size to their
+/// content (no fixed aspect ratio, which overflowed at every width) and the
+/// sheet scrolls when it doesn't fit (landscape, large fonts).
 class _ThemeSelectorSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final isArabic = AppLocaleProvider.of(context).isArabic;
     final currentMode = AppThemeProvider.instance.mode;
 
-    return Container(
-      decoration: BoxDecoration(
-        color:
-            AppTheme.isLightMode
-                ? Colors.white
-                : (AppTheme.isIslamicSpecialMode
-                    ? AppTheme.islamicSpecialPrimary
-                    : (AppTheme.isIslamicGreenMode
-                        ? AppTheme.islamicGreenPrimary
-                        : (AppTheme.isIslamicMode
-                            ? AppTheme.islamicPrimaryNavy
-                            : const Color(0xFF1B263B)))),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+    void select(AppThemeMode mode) {
+      HapticFeedback.selectionClick();
+      AppThemeProvider.instance.setTheme(mode);
+      Navigator.pop(context);
+    }
+
+    final cards = [
+      // Night Mode
+      _ThemeCard(
+        title: t(context, 'nightMode'),
+        icon: Icons.dark_mode_rounded,
+        isSelected: currentMode == AppThemeMode.night,
+        previewGradient: AppTheme.nightBackgroundGradient,
+        accent: AppTheme.nightActiveGlow,
+        onTap: () => select(AppThemeMode.night),
       ),
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Handle
-          Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: AppTheme.currentTextSecondary.withValues(alpha: 0.3),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(height: 20),
-          // Title
-          Text(
-            t(context, 'chooseTheme'),
-            style: TextStyle(
-              color: AppTheme.currentTextPrimary,
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 24),
-          // Theme cards
-          GridView.count(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisCount: 2,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
-            childAspectRatio: 1.5,
+      // Light Mode
+      _ThemeCard(
+        title: t(context, 'lightMode'),
+        icon: Icons.light_mode_rounded,
+        isSelected: currentMode == AppThemeMode.light,
+        previewGradient: AppTheme.lightBackgroundGradient,
+        accent: AppTheme.lightAccentBlue,
+        onTap: () => select(AppThemeMode.light),
+      ),
+      // Islamic (Blue) — Andalusian lapis & gold
+      _ThemeCard(
+        title: t(context, 'islamicMode'),
+        icon: Icons.mosque_outlined,
+        isSelected: currentMode == AppThemeMode.islamic,
+        previewGradient: AppTheme.islamicBackgroundGradient,
+        accent: AppTheme.islamicActiveGlow,
+        onTap: () => select(AppThemeMode.islamic),
+      ),
+      // Islamic (Green)
+      _ThemeCard(
+        title: t(context, 'islamicGreenMode'),
+        icon: Icons.mosque_outlined,
+        isSelected: currentMode == AppThemeMode.islamicGreen,
+        previewGradient: AppTheme.islamicGreenBackgroundGradient,
+        accent: AppTheme.islamicGreenActiveGlow,
+        onTap: () => select(AppThemeMode.islamicGreen),
+      ),
+    ];
+
+    Widget pair(Widget a, Widget b) => IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Night Mode
-              _ThemeCard(
-                title: t(context, 'nightMode'),
-                icon: Icons.dark_mode_rounded,
-                isSelected: currentMode == AppThemeMode.night,
-                previewGradient: AppTheme.nightBackgroundGradient,
-                accent: AppTheme.nightActiveGlow,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  AppThemeProvider.instance.setTheme(AppThemeMode.night);
-                  Navigator.pop(context);
-                },
-              ),
-              // Light Mode
-              _ThemeCard(
-                title: t(context, 'lightMode'),
-                icon: Icons.light_mode_rounded,
-                isSelected: currentMode == AppThemeMode.light,
-                previewGradient: AppTheme.lightBackgroundGradient,
-                accent: AppTheme.lightAccentBlue,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  AppThemeProvider.instance.setTheme(AppThemeMode.light);
-                  Navigator.pop(context);
-                },
-              ),
-              // Islamic (Blue) — Andalusian lapis & gold
-              _ThemeCard(
-                title: t(context, 'islamicMode'),
-                icon: Icons.mosque_outlined,
-                isSelected: currentMode == AppThemeMode.islamic,
-                previewGradient: AppTheme.islamicBackgroundGradient,
-                accent: AppTheme.islamicActiveGlow,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  AppThemeProvider.instance.setTheme(AppThemeMode.islamic);
-                  Navigator.pop(context);
-                },
-              ),
-              // Islamic (Green)
-              _ThemeCard(
-                title: t(context, 'islamicGreenMode'),
-                icon: Icons.mosque_outlined,
-                isSelected: currentMode == AppThemeMode.islamicGreen,
-                previewGradient: AppTheme.islamicGreenBackgroundGradient,
-                accent: AppTheme.islamicGreenActiveGlow,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  AppThemeProvider.instance.setTheme(AppThemeMode.islamicGreen);
-                  Navigator.pop(context);
-                },
-              ),
+              Expanded(child: a),
+              const SizedBox(width: 12),
+              Expanded(child: b),
             ],
           ),
-          const SizedBox(height: 24),
-        ],
+        );
+
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.9,
+      ),
+      decoration: BoxDecoration(
+        color: AppTheme.isLightMode
+            ? Colors.white
+            : (AppTheme.isIslamicSpecialMode
+                ? AppTheme.islamicSpecialPrimary
+                : (AppTheme.isIslamicGreenMode
+                    ? AppTheme.islamicGreenPrimary
+                    : (AppTheme.isIslamicMode
+                        ? AppTheme.islamicPrimaryNavy
+                        : const Color(0xFF1B263B)))),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Handle
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppTheme.currentTextSecondary.withValues(alpha: 0.3),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 20),
+              // Title
+              Text(
+                t(context, 'chooseTheme'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppTheme.currentTextPrimary,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 24),
+              // Theme cards, two per row, equal height within a row
+              pair(cards[0], cards[1]),
+              const SizedBox(height: 12),
+              pair(cards[2], cards[3]),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -739,67 +783,80 @@ class _ThemeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PressableScale(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-        decoration: BoxDecoration(
-          gradient: previewGradient,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected ? AppTheme.currentActiveGlow : Colors.transparent,
-            width: 2,
-          ),
-          boxShadow:
-              isSelected
-                  ? [
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: title,
+      excludeSemantics: true,
+      child: PressableScale(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+          decoration: BoxDecoration(
+            gradient: previewGradient,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color:
+                  isSelected ? AppTheme.currentActiveGlow : Colors.transparent,
+              width: 2,
+            ),
+            boxShadow: isSelected
+                ? [
                     BoxShadow(
                       color: AppTheme.currentActiveGlow.withValues(alpha: 0.3),
                       blurRadius: 12,
                       spreadRadius: 2,
                     ),
                   ]
-                  : null,
-        ),
-        child: Column(
-          children: [
-            // Icon tinted in the theme's accent so each card telegraphs
-            // its palette (gold for Islamic, cyan for Night, ...)
-            Icon(
-              icon,
-              size: 36,
-              color: accent,
-              shadows: [Shadow(color: accent.withValues(alpha: 0.6), blurRadius: 12)],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color:
-                    previewGradient == AppTheme.lightBackgroundGradient
-                        ? AppTheme.lightTextPrimary
-                        : AppTheme.nightTextPrimary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+                : null,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              // Icon tinted in the theme's accent so each card telegraphs
+              // its palette (gold for Islamic, cyan for Night, ...)
+              Icon(
+                icon,
+                size: 34,
+                color: accent,
+                shadows: [
+                  Shadow(color: accent.withValues(alpha: 0.6), blurRadius: 12),
+                ],
               ),
-            ),
-            const SizedBox(height: 8),
-            // Checkmark
-            AnimatedOpacity(
-              duration: const Duration(milliseconds: 200),
-              opacity: isSelected ? 1.0 : 0.0,
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: AppTheme.currentActiveGlow,
-                  shape: BoxShape.circle,
+              const SizedBox(height: 10),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: previewGradient == AppTheme.lightBackgroundGradient
+                      ? AppTheme.lightTextPrimary
+                      : AppTheme.nightTextPrimary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
                 ),
-                child: const Icon(Icons.check, size: 16, color: Colors.white),
               ),
-            ),
-          ],
+              const SizedBox(height: 8),
+              // Checkmark
+              AnimatedOpacity(
+                duration: const Duration(milliseconds: 200),
+                opacity: isSelected ? 1.0 : 0.0,
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: AppTheme.currentActiveGlow,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.check,
+                    size: 16,
+                    color: AppTheme.currentOnAccent,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

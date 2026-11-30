@@ -164,7 +164,26 @@ class AppOptionTile extends StatelessWidget {
 
     // Wrap with GestureDetector for tappable tiles (except switch tiles)
     if (onTap != null && trailingType != OptionTileTrailing.switchControl) {
-      content = GestureDetector(onTap: enabled ? onTap : null, child: content);
+      content = Semantics(
+        button: true,
+        enabled: enabled,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled ? onTap : null,
+          child: content,
+        ),
+      );
+    } else if (trailingType == OptionTileTrailing.switchControl) {
+      // Whole tile toggles the switch; one "switch" node for TalkBack
+      content = MergeSemantics(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled && onSwitchChanged != null
+              ? () => onSwitchChanged!(!(switchValue ?? false))
+              : null,
+          child: content,
+        ),
+      );
     }
 
     return content;
@@ -173,15 +192,15 @@ class AppOptionTile extends StatelessWidget {
   Widget _buildTrailing(BuildContext context, TextDirection textDirection) {
     switch (trailingType) {
       case OptionTileTrailing.chevron:
-        // Chevron always points right visually (doesn't flip with RTL)
-        // But its position moves to the trailing side
+        // chevron_right mirrors itself under RTL (matchTextDirection), so
+        // it always points toward the trailing edge
         return Icon(Icons.chevron_right, color: AppTheme.currentTextSecondary);
 
       case OptionTileTrailing.switchControl:
         return Switch(
           value: switchValue ?? false,
           onChanged: enabled ? onSwitchChanged : null,
-          activeColor: AppTheme.currentActiveGlow,
+          activeThumbColor: AppTheme.currentActiveGlow,
           activeTrackColor: AppTheme.currentActiveGlow.withValues(alpha: 0.3),
           inactiveThumbColor:
               AppTheme.isLightMode

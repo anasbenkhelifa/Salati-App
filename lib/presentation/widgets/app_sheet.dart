@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_motion.dart';
@@ -42,41 +43,62 @@ class AppSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final isLight = AppTheme.isLightMode;
     final bgColors = AppTheme.currentBackgroundGradient.colors;
+    final media = MediaQuery.of(context);
+    // The on-screen keyboard: the sheet sits ON TOP of it (padding) and is
+    // sized against the space that's left, so search results and the
+    // footer buttons stay reachable while typing.
+    final keyboard = media.viewInsets.bottom;
+    final available = media.size.height - keyboard - media.padding.top;
+    final maxHeight = math.max(
+      0.0,
+      math.min(media.size.height * maxHeightFactor, available - 8),
+    );
+    // Bottom system inset (gesture bar / nav buttons) when no keyboard.
+    // `padding` already drops to 0 while the keyboard is up.
+    final bottomSafe = media.padding.bottom;
 
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * maxHeightFactor,
-      ),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: Container(
-          decoration: BoxDecoration(
-            color: isLight ? Colors.white.withValues(alpha: 0.98) : null,
-            gradient: isLight
-                ? null
-                : LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      bgColors.first.withValues(alpha: 0.96),
-                      bgColors.last.withValues(alpha: 0.99),
-                    ],
-                  ),
-            border: Border(
-              top: BorderSide(
-                color: isLight
-                    ? AppTheme.lightDivider
-                    : AppTheme.currentActiveGlow.withValues(alpha: 0.35),
-                width: 1,
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboard),
+      child: Container(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          child: Container(
+            decoration: BoxDecoration(
+              color: isLight ? Colors.white.withValues(alpha: 0.98) : null,
+              gradient: isLight
+                  ? null
+                  : LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        bgColors.first.withValues(alpha: 0.96),
+                        bgColors.last.withValues(alpha: 0.99),
+                      ],
+                    ),
+              border: Border(
+                top: BorderSide(
+                  color: isLight
+                      ? AppTheme.lightDivider
+                      : AppTheme.currentActiveGlow.withValues(alpha: 0.35),
+                  width: 1,
+                ),
               ),
             ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SheetHandle(),
-              Flexible(child: child),
-            ],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SheetHandle(),
+                Flexible(
+                  child: MediaQuery.removePadding(
+                    context: context,
+                    removeBottom: true,
+                    child: child,
+                  ),
+                ),
+                SizedBox(height: bottomSafe),
+              ],
+            ),
           ),
         ),
       ),
@@ -112,6 +134,10 @@ class SheetHeader extends StatelessWidget {
   final String? subtitle;
   final Widget? trailing;
 
+  /// Slim variant (no icon badge, single-line title) for tight spaces,
+  /// e.g. while the keyboard is open.
+  final bool compact;
+
   const SheetHeader({
     super.key,
     required this.icon,
@@ -119,14 +145,18 @@ class SheetHeader extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.trailing,
+    this.compact = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+      padding: compact
+          ? const EdgeInsets.fromLTRB(20, 4, 12, 4)
+          : const EdgeInsets.fromLTRB(20, 14, 20, 14),
       child: Row(
         children: [
+          if (!compact) ...[
           Container(
             width: 46,
             height: 46,
@@ -148,21 +178,26 @@ class SheetHeader extends StatelessWidget {
                 Icon(icon, color: AppTheme.currentActiveGlow, size: 24),
           ),
           const SizedBox(width: 14),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   title,
+                  maxLines: compact ? 1 : 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: AppTheme.currentTextPrimary,
-                    fontSize: 19,
+                    fontSize: compact ? 16 : 19,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                if (subtitle != null)
+                if (subtitle != null && !compact)
                   Text(
                     subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: AppTheme.currentTextSecondary,
                       fontSize: 13,
@@ -189,6 +224,9 @@ class StaggerIn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Reduce motion: content simply appears
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return child;
+
     final delayMs = AppMotion.staggerStep.inMilliseconds * index;
     final totalMs = AppMotion.normal.inMilliseconds + delayMs;
     final start = delayMs / totalMs;
@@ -354,10 +392,7 @@ class SheetTile extends StatelessWidget {
   }
 
   /// Readable foreground on top of the accent gradient (gold needs dark).
-  static Color _onGradientColor() {
-    final base = AppTheme.currentAccentGradient.colors.first;
-    return base.computeLuminance() > 0.5 ? Colors.black87 : Colors.white;
-  }
+  static Color _onGradientColor() => AppTheme.currentOnAccentGradient;
 }
 
 /// Accent-gradient pill button with glow. The sheet's primary action.
@@ -402,12 +437,16 @@ class GradientButton extends StatelessWidget {
                     Icon(icon, color: fg, size: 20),
                     const SizedBox(width: 8),
                   ],
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: fg,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ],

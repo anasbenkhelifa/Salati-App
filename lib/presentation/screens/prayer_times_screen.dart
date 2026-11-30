@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +5,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/localization/strings.dart';
 import '../../core/tour/tour_key_registry.dart';
 import '../../core/localization/western_digits.dart';
+import '../../core/localization/prayer_clock.dart';
 import '../../core/localization/app_locale_provider.dart';
 import '../../domain/providers/prayer_times_api_provider.dart';
 import '../../domain/providers/hijri_date_provider.dart';
@@ -19,13 +19,16 @@ import '../widgets/pressable_scale.dart';
 import '../widgets/location_picker_sheet.dart';
 import '../widgets/adhan_selection_sheet.dart';
 import '../widgets/fasting_tracker_sheet.dart';
+import '../widgets/floating_nav_bar.dart';
 import '../widgets/prayer_log_sheet.dart';
+import '../widgets/second_clock.dart';
+import '../widgets/tap_target.dart';
+import '../widgets/ui_settings.dart';
 import '../../data/services/prayer_log_service.dart';
 import '../../data/services/notification_service.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/app_sheet.dart' show StaggerIn;
 import '../../core/theme/app_motion.dart';
-import '../../data/services/adhan_selection_service.dart';
 import '../../services/update_service.dart';
 import 'package:provider/provider.dart';
 import '../../data/services/prayer_schedule.dart';
@@ -39,12 +42,11 @@ class PrayerTimesScreen extends StatefulWidget {
   State<PrayerTimesScreen> createState() => _PrayerTimesScreenState();
 }
 
-class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
+class _PrayerTimesScreenState extends State<PrayerTimesScreen>
+    with SecondClockMixin<PrayerTimesScreen> {
   late final PrayerTimesApiProvider _provider;
-  final HijriDateProvider _hijriProvider = HijriDateProvider();
+  final HijriDateProvider _hijriProvider = HijriDateProvider.instance;
   final AlertModeService _alertModeService = AlertModeService();
-  Timer? _countdownTimer;
-  Duration _countdown = Duration.zero;
   SharedPreferences? _prefs;
   bool _showSunrise = true;
 
@@ -59,37 +61,84 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
 
   bool _isLocationRefreshing = false;
 
+  /// Minute-level state derived from the clock (which card is "next", which
+  /// prayers have passed). The screen only rebuilds when this changes; the
+  /// per-second countdowns rebuild on their own via [clock].
+  String _coarseKey = '';
+
   @override
   void initState() {
     super.initState();
     _provider = context.read<PrayerTimesApiProvider>();
+    _provider.addListener(_onProviderChanged);
+    _hijriProvider.addListener(_onProviderChanged);
+    UiSettings.changed.addListener(_readDisplayPrefs);
     _initializePrayerTimes();
     SharedPreferences.getInstance().then((p) {
-      if (mounted) {
-        setState(() {
-          _prefs = p;
-          _showSunrise = p.getBool('show_sunrise') ?? true;
-        });
-      }
+      _prefs = p;
+      _readDisplayPrefs();
     });
   }
+
+  void _onProviderChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Display preferences written by the Controls screen.
+  void _readDisplayPrefs() {
+    final p = _prefs;
+    if (p == null || !mounted) return;
+    setState(() {
+      _showSunrise = p.getBool('show_sunrise') ?? true;
+      _journalEnabled = p.getBool('prayer_journal_enabled') ?? true;
+    });
+  }
+
+  /// Local toggle AND remote kill-switch (feature_journal, default on).
+  bool get _journalVisible =>
+      _journalEnabled && UpdateService.isFeatureEnabled('journal');
 
   Future<void> _initializePrayerTimes() async {
     // _provider is initialized globally in main.dart
     await _hijriProvider.initialize();
     await _loadAlertModes();
     await _loadPrayerLog();
-    _startCountdownTimer();
     if (mounted) setState(() {});
   }
+
+  static String _dateKey(DateTime d) => '${d.year}-${d.month}-${d.day}';
 
   Future<void> _loadPrayerLog() async {
     // Settle "missed" states first (next adhan already passed)
     await PrayerLogService.instance.reconcile();
     final now = DateTime.now();
-    _logDateKey = '${now.year}-${now.month}-${now.day}';
-    _prayerLog = await PrayerLogService.instance.loadDay(now);
-    if (mounted) setState(() {});
+    final log = await PrayerLogService.instance.loadDay(now);
+    if (!mounted) return;
+    setState(() {
+      _logDateKey = _dateKey(now);
+      _prayerLog = log;
+    });
+  }
+
+  @override
+  void onClockTick(DateTime now) {
+    // New day → fresh journal page (and Hijri date check)
+    if (_logDateKey.isNotEmpty && _logDateKey != _dateKey(now)) {
+      _logDateKey = _dateKey(now);
+      _loadPrayerLog();
+      _hijriProvider.checkForNewDay();
+    }
+    // Next prayer changed or a prayer just started → rebuild the list once
+    final schedule = _provider.schedule;
+    final key = schedule == null
+        ? ''
+        : '${schedule.next(now).index}|'
+            '${List.generate(5, (i) => schedule.hasPassed(i, now) ? 1 : 0).join()}';
+    if (key != _coarseKey) {
+      final first = _coarseKey.isEmpty;
+      _coarseKey = key;
+      if (!first) setState(() {});
+    }
   }
 
   Future<void> _togglePrayed(String prayerKey) async {
@@ -129,58 +178,39 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
     setState(() {});
   }
 
-  void _startCountdownTimer() {
-    _countdownTimer?.cancel();
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        setState(() {
-          _countdown = _provider.getCountdown();
-          // Cheap sync reads — pick up Controls toggles within a second
-          _showSunrise = _prefs?.getBool('show_sunrise') ?? _showSunrise;
-          // Local toggle AND remote kill-switch (feature_journal, default on)
-          _journalEnabled =
-              (_prefs?.getBool('prayer_journal_enabled') ?? _journalEnabled) &&
-                  UpdateService.isFeatureEnabled('journal');
-        });
-        // New day → fresh journal page
-        final now = DateTime.now();
-        if (_logDateKey != '${now.year}-${now.month}-${now.day}') {
-          _loadPrayerLog();
-        }
-      }
-    });
-  }
-
   @override
   void dispose() {
-    _countdownTimer?.cancel();
+    _provider.removeListener(_onProviderChanged);
+    _hijriProvider.removeListener(_onProviderChanged);
+    UiSettings.changed.removeListener(_readDisplayPrefs);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final localeController = AppLocaleProvider.of(context);
-    final isArabic = localeController.isArabic;
-
-    return Directionality(
-      textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-      child: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 600),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SizedBox(height: 20),
-                  // Title + prayer journal entry
-                  Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Center(
+    return SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 20),
+                // Title + prayer journal entry
+                Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Padding(
+                      // Keep the centered title clear of the journal button
+                      padding: const EdgeInsets.symmetric(horizontal: 52),
+                      child: Center(
                         child: Text(
                           t(context, 'prayerTimes'),
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: AppTheme.currentTextPrimary,
                             fontSize: 28,
@@ -188,38 +218,53 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
                           ),
                         ),
                       ),
-                      if (_journalEnabled)
-                        PositionedDirectional(
-                          end: 0,
-                          child: PressableScale(
-                            key: TourKeyRegistry.instance.journalIconKey,
-                            onTap: () => PrayerLogSheet.show(context),
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: AppTheme.currentActiveGlow
-                                  .withValues(alpha: 0.10),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: AppTheme.currentActiveGlow
-                                    .withValues(alpha: 0.35),
-                              ),
-                            ),
-                            child: Icon(
-                              Icons.spa_outlined,
-                              size: 20,
-                              color: AppTheme.currentActiveGlow,
-                            ),
-                          ),
-                        ),
+                    ),
+                    if (_journalVisible)
+                      PositionedDirectional(
+                        end: 0,
+                        child: _buildJournalButton(context),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  // Content based on state
-                  Expanded(child: _buildContent(context)),
-                ],
+                  ],
+                ),
+                const SizedBox(height: 16),
+                // Content based on state
+                Expanded(child: _buildContent(context)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Round journal icon (40dp visual, 48dp touch target).
+  Widget _buildJournalButton(BuildContext context) {
+    final label = t(context, 'prayerJournal');
+    return TapTarget(
+      child: Semantics(
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        child: Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: PressableScale(
+            key: TourKeyRegistry.instance.journalIconKey,
+            onTap: () => PrayerLogSheet.show(context),
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: AppTheme.currentActiveGlow.withValues(alpha: 0.10),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: AppTheme.currentActiveGlow.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Icon(
+                Icons.spa_outlined,
+                size: 20,
+                color: AppTheme.currentActiveGlow,
               ),
             ),
           ),
@@ -250,9 +295,9 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           CircularProgressIndicator(color: AppTheme.currentActiveGlow),
-          SizedBox(height: 16),
+          const SizedBox(height: 16),
           Text(
-            'Getting location...',
+            t(context, 'gettingLocation'),
             style: TextStyle(
               color: AppTheme.currentTextSecondary,
               fontSize: 14,
@@ -263,230 +308,167 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
     );
   }
 
-  Widget _buildPermissionDeniedState(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.location_off, size: 64, color: AppTheme.iconSecondary),
-            const SizedBox(height: 16),
-            Text(
-              'Location Permission Required',
-              style: TextStyle(
-                color: AppTheme.currentTextPrimary,
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'We need your location to calculate accurate prayer times for your area.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppTheme.currentTextSecondary.withValues(alpha: 0.7),
-                fontSize: 14,
-              ),
-            ),
-            const SizedBox(height: 24),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                ElevatedButton(
-                  onPressed: () async {
-                    await _provider.requestPermission();
-                    if (mounted) setState(() {});
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.currentActiveGlow,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                  child: Text('Grant Permission'),
-                ),
-                const SizedBox(width: 12),
-                OutlinedButton(
-                  onPressed: () async {
-                    await _provider.openAppSettings();
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: BorderSide(
-                      color: Colors.white.withValues(alpha: 0.3),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+  ButtonStyle get _primaryButtonStyle => ElevatedButton.styleFrom(
+        backgroundColor: AppTheme.currentActiveGlow,
+        foregroundColor: AppTheme.currentOnAccent,
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      );
+
+  /// Outlined secondary action that stays visible on every theme (the old
+  /// white-on-ivory version vanished in Light mode).
+  ButtonStyle get _secondaryButtonStyle => OutlinedButton.styleFrom(
+        foregroundColor: AppTheme.currentTextPrimary,
+        side: BorderSide(
+          color: AppTheme.currentTextSecondary.withValues(alpha: 0.45),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      );
+
+  /// Icon + title + explanation + action buttons. The buttons wrap onto a
+  /// second line when they don't fit side by side, and the whole block
+  /// scrolls on short screens.
+  Widget _buildStateMessage({
+    required IconData icon,
+    required String title,
+    required String message,
+    required List<Widget> actions,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 64, color: AppTheme.iconSecondary),
+                  const SizedBox(height: 16),
+                  Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AppTheme.currentTextPrimary,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
-                  child: Text('Open Settings'),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  Text(
+                    message,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color:
+                          AppTheme.currentTextSecondary.withValues(alpha: 0.7),
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: actions,
+                  ),
+                ],
+              ),
             ),
-          ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _buildPermissionDeniedState(BuildContext context) {
+    return _buildStateMessage(
+      icon: Icons.location_off,
+      title: t(context, 'locationPermissionRequired'),
+      message: t(context, 'locationPermissionDesc'),
+      actions: [
+        ElevatedButton(
+          onPressed: () async {
+            await _provider.requestPermission();
+            if (mounted) setState(() {});
+          },
+          style: _primaryButtonStyle,
+          child: Text(t(context, 'grantPermission')),
+        ),
+        OutlinedButton(
+          onPressed: () => _provider.openAppSettings(),
+          style: _secondaryButtonStyle,
+          child: Text(t(context, 'openSettings')),
+        ),
+      ],
     );
   }
 
   Widget _buildLocationDisabledState(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.gps_off, size: 64, color: AppTheme.iconSecondary),
-            const SizedBox(height: 16),
-            Text(
-              'Location Services Disabled',
-              style: TextStyle(
-                color: AppTheme.currentTextPrimary,
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Please enable GPS to get accurate prayer times.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppTheme.currentTextSecondary.withValues(alpha: 0.7),
-                fontSize: 14,
-              ),
-            ),
-            const SizedBox(height: 24),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                ElevatedButton(
-                  onPressed: () async {
-                    await _provider.openLocationSettings();
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.currentActiveGlow,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                  child: Text('Enable GPS'),
-                ),
-                const SizedBox(width: 12),
-                OutlinedButton(
-                  onPressed: () async {
-                    await _provider.refreshLocation();
-                    if (mounted) setState(() {});
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: BorderSide(
-                      color: Colors.white.withValues(alpha: 0.3),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                  child: Text('Retry'),
-                ),
-              ],
-            ),
-          ],
+    return _buildStateMessage(
+      icon: Icons.gps_off,
+      title: t(context, 'locationServicesDisabled'),
+      message: t(context, 'enableGpsDesc'),
+      actions: [
+        ElevatedButton(
+          onPressed: () => _provider.openLocationSettings(),
+          style: _primaryButtonStyle,
+          child: Text(t(context, 'enableGps')),
         ),
-      ),
+        OutlinedButton(
+          onPressed: () async {
+            await _provider.refreshLocation();
+            if (mounted) setState(() {});
+          },
+          style: _secondaryButtonStyle,
+          child: Text(t(context, 'retry')),
+        ),
+      ],
     );
   }
 
   Widget _buildErrorState(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.cloud_off, size: 64, color: AppTheme.iconSecondary),
-            const SizedBox(height: 16),
-            Text(
-              'Unable to load prayer times',
-              style: TextStyle(
-                color: AppTheme.currentTextPrimary,
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              // errorMessage is a localization key (unknown keys fall back
-              // to the raw text)
-              t(context, _provider.errorMessage ?? 'calculationFailed'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppTheme.currentTextSecondary.withValues(alpha: 0.7),
-                fontSize: 14,
-              ),
-            ),
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: () async {
-                await _provider.refreshLocation();
-                if (mounted) setState(() {});
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.currentActiveGlow,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 32,
-                  vertical: 12,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-              ),
-              child: Text(t(context, 'retry')),
-            ),
-          ],
+    return _buildStateMessage(
+      icon: Icons.cloud_off,
+      title: t(context, 'unableToLoadPrayerTimes'),
+      // errorMessage is a localization key (legacy English messages are
+      // keys too; anything unknown falls back to the raw text)
+      message: t(context, _provider.errorMessage ?? 'calculationFailed'),
+      actions: [
+        ElevatedButton(
+          onPressed: () async {
+            await _provider.refreshLocation();
+            if (mounted) setState(() {});
+          },
+          style: _primaryButtonStyle,
+          child: Text(t(context, 'retry')),
         ),
-      ),
+      ],
     );
   }
 
   Widget _buildSuccessState(BuildContext context) {
-    final localeController = AppLocaleProvider.of(context);
-    final isArabic = localeController.isArabic;
     final hijriDate = _hijriProvider.hijriDate;
+    final now = DateTime.now();
+    final schedule = _provider.schedule;
+    final nextIndex = schedule?.next(now).index ?? 0;
 
     return ListView(
+      // Room below the last card so it can scroll clear of the nav bar edge
+      padding: const EdgeInsets.only(bottom: 8),
       children: [
         // Islamic event banner (Ramadan, Eid, etc.)
-        if (hijriDate != null)
-          _buildIslamicEventBanner(context, isArabic, hijriDate),
+        if (hijriDate != null) _buildIslamicEventBanner(context, hijriDate),
 
         // Location header
-        _buildLocationHeader(context, isArabic, rootContext: context),
+        _buildLocationHeader(context),
         const SizedBox(height: 24),
 
         // Prayer cards: cascade in with a stagger on first build.
         // A slim sunrise (Shuruq) row sits between Fajr and Dhuhr.
         ...List.generate(5, (index) {
-          final isNext = index == _provider.nextPrayerIndex;
+          final isNext = index == nextIndex;
           final card = Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: _buildPrayerCard(
@@ -498,22 +480,31 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
           );
           return StaggerIn(
             index: index + 1,
-            child:
-                (index == 1 && _showSunrise)
-                    ? Column(children: [_buildSunriseRow(context), card])
-                    : card,
+            child: (index == 1 && _showSunrise)
+                ? Column(children: [_buildSunriseRow(context), card])
+                : card,
           );
         }),
       ],
     );
   }
 
+  /// Localized Ramadan status line ("5 days left in Ramadan", ...).
+  String _ramadanStatus(BuildContext context, HijriDate date) {
+    final daysRemaining = 30 - date.day; // Ramadan is 29-30 days
+    if (daysRemaining <= 0) return t(context, 'ramadanLastDays');
+    if (daysRemaining == 1) return t(context, 'ramadanOneDayLeft');
+    if (daysRemaining == 2) return t(context, 'ramadanTwoDaysLeft');
+    if (daysRemaining <= 10) {
+      return westernDigits(
+        tf(context, 'ramadanDaysLeft', {'n': daysRemaining}),
+      );
+    }
+    return t(context, 'ramadanKareem');
+  }
+
   /// Build Islamic event banner (Ramadan mode, Eid, special days)
-  Widget _buildIslamicEventBanner(
-    BuildContext context,
-    bool isArabic,
-    HijriDate hijriDate,
-  ) {
+  Widget _buildIslamicEventBanner(BuildContext context, HijriDate hijriDate) {
     final isRamadan = IslamicEventService.isRamadan(hijriDate);
     final isEid = IslamicEventService.isEid(hijriDate);
     final currentEvent = IslamicEventService.getCurrentEvent(hijriDate);
@@ -523,6 +514,13 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
       return const SizedBox.shrink();
     }
 
+    final hijriText = formatHijriDate(
+      context,
+      hijriDate.day,
+      hijriDate.month,
+      hijriDate.year,
+    );
+
     // Determine banner content
     String title;
     String subtitle;
@@ -530,127 +528,175 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
     Color bannerColor;
 
     if (isEid) {
-      title = IslamicEventService.getEidGreeting(hijriDate, isArabic: isArabic);
+      final fitr = IslamicEventService.isEidAlFitr(hijriDate);
+      title = t(context, fitr ? 'eidFitrGreeting' : 'eidAdhaGreeting');
       subtitle = t(context, 'eidGreeting');
-      emoji = IslamicEventService.isEidAlFitr(hijriDate) ? '🎉' : '🐑';
+      emoji = fitr ? '🎉' : '🐑';
       bannerColor = Colors.amber;
     } else if (isRamadan) {
       title = t(context, 'ramadanGreeting');
-      subtitle = IslamicEventService.getRamadanStatus(
-        hijriDate,
-        isArabic: isArabic,
-      );
+      subtitle = _ramadanStatus(context, hijriDate);
       emoji = '🌙';
       bannerColor = Colors.purple;
-    } else if (currentEvent != null) {
-      title =
-          '${currentEvent.emoji} ${isArabic ? currentEvent.nameAr : currentEvent.nameEn}';
-      subtitle = _hijriProvider.getFormattedDate(isArabic);
-      emoji = currentEvent.emoji;
-      bannerColor = Colors.teal;
     } else {
-      return const SizedBox.shrink();
+      final event = currentEvent!;
+      title = t(context, 'event_${event.name}');
+      subtitle = hijriText;
+      emoji = event.emoji;
+      bannerColor = Colors.teal;
     }
 
     // Avoid "Ramadan Kareem / Ramadan Kareem": when the status line just
     // repeats the greeting, show the Hijri date instead
-    if (subtitle == title) {
-      subtitle = _hijriProvider.getFormattedDate(isArabic);
+    final cleanTitle = title.replaceAll(emoji, '').trim();
+    if (subtitle == title ||
+        subtitle.replaceAll('🌙', '').trim() == cleanTitle) {
+      subtitle = hijriText;
     }
-
-    final ramadanCountdown = isRamadan ? _ramadanCountdownText(context) : null;
 
     return PressableScale(
       pressedScale: 0.985,
       // Ramadan: banner opens the fasting tracker
       onTap: isRamadan ? () => FastingTrackerSheet.show(context) : null,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 16),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              bannerColor.withValues(alpha: 0.3),
-              bannerColor.withValues(alpha: 0.1),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
+      child: Semantics(
+        button: isRamadan,
+        label: isRamadan ? t(context, 'fastingTracker') : null,
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                bannerColor.withValues(alpha: 0.3),
+                bannerColor.withValues(alpha: 0.1),
+              ],
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
+            ),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: bannerColor.withValues(alpha: 0.4),
+              width: 1.5,
+            ),
           ),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: bannerColor.withValues(alpha: 0.4),
-            width: 1.5,
-          ),
-        ),
-        child: Row(
-          children: [
-            Text(emoji, style: const TextStyle(fontSize: 32)),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title.replaceAll(emoji, '').trim(),
-                    style: TextStyle(
-                      color: AppTheme.currentTextPrimary,
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  if (subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 4),
+          child: Row(
+            children: [
+              ExcludeSemantics(
+                child: Text(emoji, style: const TextStyle(fontSize: 32)),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      subtitle,
+                      cleanTitle,
                       style: TextStyle(
-                        color: AppTheme.currentTextSecondary,
-                        fontSize: 14,
+                        color: AppTheme.currentTextPrimary,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                  ],
-                  // Live Suhoor/Iftar countdown (ticks with the screen timer)
-                  if (ramadanCountdown != null) ...[
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.timer_outlined,
-                          size: 15,
-                          color: AppTheme.currentActiveGlow,
+                    if (subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          color: AppTheme.currentTextSecondary,
+                          fontSize: 14,
                         ),
-                        const SizedBox(width: 6),
-                        Text(
-                          ramadanCountdown,
-                          style: AppTheme.displayDigits(
-                            fontSize: 14,
-                            color: AppTheme.currentActiveGlow,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
+                    // Live Suhoor/Iftar countdown (ticks with the clock)
+                    if (isRamadan)
+                      ValueListenableBuilder<DateTime>(
+                        valueListenable: clock,
+                        builder: (context, now, _) {
+                          final text = _ramadanCountdownText(context, now);
+                          if (text == null) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.timer_outlined,
+                                  size: 15,
+                                  color: AppTheme.currentActiveGlow,
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    text,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTheme.displayDigits(
+                                      fontSize: 14,
+                                      color: AppTheme.currentActiveGlow,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
                   ],
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildLocationHeader(
-    BuildContext context,
-    bool isArabic, {
-    required BuildContext rootContext,
+  /// Small round icon action in the location header (40dp visual, 48dp
+  /// touch target, tooltip + screen-reader label).
+  Widget _headerIconButton({
+    required IconData icon,
+    required Color color,
+    required String label,
+    required VoidCallback onTap,
   }) {
-    final locationName = _provider.getLocationName(isArabic);
+    return TapTarget(
+      child: Semantics(
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        child: Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onTap,
+              child: SizedBox(
+                width: 40,
+                height: 40,
+                child: Icon(icon, color: color, size: 22),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
-    // Uses the Directionality from parent context - properly flips in RTL
-    // Entire location box is clickable to open location picker
+  Widget _buildLocationHeader(BuildContext context) {
+    final isArabic = AppLocaleProvider.of(context).isArabic;
+    var locationName = _provider.getLocationName(isArabic);
+    // The provider's no-city fallback is English/Arabic only
+    if (locationName == 'Current Location' || locationName == 'الموقع الحالي') {
+      locationName = t(context, 'currentLocation');
+    }
+
+    // Entire location box is clickable to open the location picker; the
+    // two trailing icons are separate, labelled buttons.
     return PressableScale(
       pressedScale: 0.985,
-      onTap: () => _openLocationPicker(rootContext, isArabic),
+      onTap: () => _openLocationPicker(context),
       child: GlassContainer(
         key: TourKeyRegistry.instance.locationHeaderKey,
         padding: const EdgeInsetsDirectional.symmetric(
@@ -660,91 +706,39 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Stack(
-              alignment: AlignmentDirectional.centerStart,
+            Row(
               children: [
-                // 1. Content Layer (Icon + Text)
-                // Padding on trailing side to prevent text from going under buttons
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 84),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.location_on,
-                        color: AppTheme.currentActiveGlow,
-                        size: 24,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              locationName,
-                              style: TextStyle(
-                                color: AppTheme.currentTextPrimary,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                Icon(
+                  Icons.location_on,
+                  color: AppTheme.currentActiveGlow,
+                  size: 24,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    locationName,
+                    style: TextStyle(
+                      color: AppTheme.currentTextPrimary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-
-                // 2. Interaction Layer (Buttons) - Positioned at End (trailing side)
-                // Using PositionedDirectional for RTL support
-                PositionedDirectional(
-                  end: 0,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Change Location Button
-                      Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(50),
-                          onTap:
-                              () => _openLocationPicker(rootContext, isArabic),
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            alignment: Alignment.center,
-                            child: Icon(
-                              Icons.edit_location_alt,
-                              color: AppTheme.currentActiveGlow,
-                              size: 22,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      // Update Location Button
-                      Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(50),
-                          onTap:
-                              () =>
-                                  _handleUpdateLocation(rootContext, isArabic),
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            alignment: Alignment.center,
-                            child: Icon(
-                              Icons.my_location,
-                              color: AppTheme.iconSecondary,
-                              size: 22,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                const SizedBox(width: 8),
+                _headerIconButton(
+                  icon: Icons.edit_location_alt,
+                  color: AppTheme.currentActiveGlow,
+                  label: t(context, 'changeLocation'),
+                  onTap: () => _openLocationPicker(context),
+                ),
+                const SizedBox(width: 8),
+                _headerIconButton(
+                  icon: Icons.my_location,
+                  color: AppTheme.iconSecondary,
+                  label: t(context, 'useCurrentLocation'),
+                  onTap: () => _handleUpdateLocation(context),
                 ),
               ],
             ),
@@ -763,13 +757,15 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.cloud_off, color: Colors.orange, size: 14),
+                    const Icon(Icons.cloud_off, color: Colors.orange, size: 14),
                     const SizedBox(width: 6),
-                    Text(
-                      t(context, 'offlineMode'),
-                      style: const TextStyle(
-                        color: Colors.orange,
-                        fontSize: 12,
+                    Flexible(
+                      child: Text(
+                        t(context, 'offlineMode'),
+                        style: const TextStyle(
+                          color: Colors.orange,
+                          fontSize: 12,
+                        ),
                       ),
                     ),
                   ],
@@ -781,112 +777,99 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
     );
   }
 
-  Future<void> _handleUpdateLocation(
-    BuildContext context,
-    bool isArabic,
-  ) async {
+  /// Glass status toast (shared by the GPS and city-picker flows).
+  OverlayEntry _showGpsToast(
+    OverlayState overlay,
+    ValueNotifier<_GpsToastStatus> status,
+    ValueNotifier<String> city,
+  ) {
+    final entry = OverlayEntry(
+      builder: (_) => _GpsToast(status: status, city: city),
+    );
+    overlay.insert(entry);
+    return entry;
+  }
+
+  Future<void> _handleUpdateLocation(BuildContext context) async {
     if (_isLocationRefreshing) return;
     _isLocationRefreshing = true;
+    final isArabic = AppLocaleProvider.of(context).isArabic;
 
     final statusNotifier = ValueNotifier<_GpsToastStatus>(
       _GpsToastStatus.loading,
     );
     final cityNotifier = ValueNotifier<String>('');
-
-    late OverlayEntry entry;
-    entry = OverlayEntry(
-      builder:
-          (_) => _GpsToast(
-            status: statusNotifier,
-            city: cityNotifier,
-            isArabic: isArabic,
-          ),
+    final entry = _showGpsToast(
+      Overlay.of(context),
+      statusNotifier,
+      cityNotifier,
     );
-
-    Overlay.of(context).insert(entry);
 
     final success = await _provider.refreshLocation();
 
-    if (mounted) {
-      cityNotifier.value = _provider.getCityOnly(isArabic);
-      statusNotifier.value =
-          success ? _GpsToastStatus.success : _GpsToastStatus.error;
+    cityNotifier.value = _provider.getCityOnly(isArabic);
+    statusNotifier.value =
+        success ? _GpsToastStatus.success : _GpsToastStatus.error;
 
-      await Future.delayed(const Duration(milliseconds: 2400));
-      entry.remove();
-      statusNotifier.dispose();
-      cityNotifier.dispose();
-      _isLocationRefreshing = false;
-      setState(() {});
-    }
+    await Future.delayed(const Duration(milliseconds: 2400));
+    entry.remove();
+    statusNotifier.dispose();
+    cityNotifier.dispose();
+    _isLocationRefreshing = false;
+    if (mounted) setState(() {});
   }
 
-  Future<void> _openLocationPicker(BuildContext context, bool isArabic) async {
+  Future<void> _openLocationPicker(BuildContext context) async {
+    final isArabic = AppLocaleProvider.of(context).isArabic;
+    final overlay = Overlay.of(context);
     final result = await LocationPickerSheet.show(context);
 
-    if (result != null && mounted) {
-      // Same glass toast as the GPS flow (replaces the old SnackBar strip)
-      final statusNotifier = ValueNotifier<_GpsToastStatus>(
-        _GpsToastStatus.loading,
-      );
-      final cityNotifier = ValueNotifier<String>('');
+    if (result == null || !mounted) return;
 
-      late OverlayEntry entry;
-      entry = OverlayEntry(
-        builder:
-            (_) => _GpsToast(
-              status: statusNotifier,
-              city: cityNotifier,
-              isArabic: isArabic,
-            ),
-      );
-      Overlay.of(context).insert(entry);
+    // Same glass toast as the GPS flow
+    final statusNotifier = ValueNotifier<_GpsToastStatus>(
+      _GpsToastStatus.loading,
+    );
+    final cityNotifier = ValueNotifier<String>('');
+    final entry = _showGpsToast(overlay, statusNotifier, cityNotifier);
 
-      // The Nominatim search result is in the current UI language only.
-      // Resolve the picked coordinates in BOTH languages so the header
-      // keeps following the app language afterwards.
-      final bilingual = await BilingualLocationService().getLocationNames(
-        result.lat,
-        result.lng,
-      );
+    // The Nominatim search result is in the current UI language only.
+    // Resolve the picked coordinates in BOTH languages so the header
+    // keeps following the app language afterwards.
+    final bilingual = await BilingualLocationService().getLocationNames(
+      result.lat,
+      result.lng,
+    );
 
-      final success = await _provider.setManualLocation(
-        lat: result.lat,
-        lng: result.lng,
-        cityAr:
-            (bilingual != null && bilingual.cityAr.isNotEmpty)
-                ? bilingual.cityAr
-                : result.cityName,
-        cityEn:
-            (bilingual != null && bilingual.cityEn.isNotEmpty)
-                ? bilingual.cityEn
-                : result.cityName,
-        countryAr:
-            (bilingual != null && bilingual.countryAr.isNotEmpty)
-                ? bilingual.countryAr
-                : result.countryName,
-        countryEn:
-            (bilingual != null && bilingual.countryEn.isNotEmpty)
-                ? bilingual.countryEn
-                : result.countryName,
-        isoCountryCode:
-            result.isoCountryCode.isNotEmpty
-                ? result.isoCountryCode
-                : (bilingual?.isoCountryCode ?? ''),
-      );
+    final success = await _provider.setManualLocation(
+      lat: result.lat,
+      lng: result.lng,
+      cityAr: (bilingual != null && bilingual.cityAr.isNotEmpty)
+          ? bilingual.cityAr
+          : result.cityName,
+      cityEn: (bilingual != null && bilingual.cityEn.isNotEmpty)
+          ? bilingual.cityEn
+          : result.cityName,
+      countryAr: (bilingual != null && bilingual.countryAr.isNotEmpty)
+          ? bilingual.countryAr
+          : result.countryName,
+      countryEn: (bilingual != null && bilingual.countryEn.isNotEmpty)
+          ? bilingual.countryEn
+          : result.countryName,
+      isoCountryCode: result.isoCountryCode.isNotEmpty
+          ? result.isoCountryCode
+          : (bilingual?.isoCountryCode ?? ''),
+    );
 
-      if (mounted) {
-        cityNotifier.value = _provider.getCityOnly(isArabic);
-        statusNotifier.value =
-            success ? _GpsToastStatus.success : _GpsToastStatus.error;
-        setState(() {});
-      }
+    cityNotifier.value = _provider.getCityOnly(isArabic);
+    statusNotifier.value =
+        success ? _GpsToastStatus.success : _GpsToastStatus.error;
+    if (mounted) setState(() {});
 
-      await Future.delayed(const Duration(milliseconds: 2400));
-      entry.remove();
-      statusNotifier.dispose();
-      cityNotifier.dispose();
-    }
+    await Future.delayed(const Duration(milliseconds: 2400));
+    entry.remove();
+    statusNotifier.dispose();
+    cityNotifier.dispose();
   }
 
   /// Slim, non-interactive sunrise (Shuruq) row between Fajr and Dhuhr —
@@ -894,7 +877,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
   Widget _buildSunriseRow(BuildContext context) {
     final response = _provider.response;
     if (response == null) return const SizedBox.shrink();
-    final timeStr = westernDigits(response.timings.sunrise);
+    final timeStr = formatPrayerClock(context, hhmm: response.timings.sunrise);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -910,15 +893,19 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
           children: [
             const Icon(Icons.wb_twilight, color: Color(0xFFFFB74D), size: 20),
             const SizedBox(width: 14),
-            Text(
-              t(context, 'sunrise'),
-              style: TextStyle(
-                color: AppTheme.currentTextSecondary,
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
+            Expanded(
+              child: Text(
+                t(context, 'sunrise'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: AppTheme.currentTextSecondary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
             Text(
               timeStr,
               style: TextStyle(
@@ -934,41 +921,105 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
   }
 
   /// Soft journal check: quiet outline → tap → gradient bloom + haptic.
-  /// Unmarked stays neutral — never red, never nagging.
-  Widget _buildPrayedCheck(String prayerKey) {
+  /// Unmarked stays neutral — never red, never nagging. 28dp visual with a
+  /// 48dp touch target and a checkbox role for screen readers.
+  Widget _buildPrayedCheck(BuildContext context, int index) {
+    final prayerKey = _prayerKeys[index];
     final prayed = _prayerLog[prayerKey] ?? false;
-    final onGradient = AppTheme.currentAccentGradient.colors.first
-                .computeLuminance() >
-            0.5
-        ? Colors.black87
-        : Colors.white;
+    final onGradient = AppTheme.currentOnAccentGradient;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => _togglePrayed(prayerKey),
-      child: AnimatedContainer(
-        duration: AppMotion.fast,
-        curve: AppMotion.pop,
-        width: 28,
-        height: 28,
-        decoration: BoxDecoration(
-          gradient: prayed ? AppTheme.currentAccentGradient : null,
-          shape: BoxShape.circle,
-          border: prayed
-              ? null
-              : Border.all(
-                  color:
-                      AppTheme.currentTextSecondary.withValues(alpha: 0.35),
-                  width: 1.5,
-                ),
-          boxShadow: prayed ? AppTheme.glowShadow(intensity: 0.4) : null,
+    return TapTarget(
+      child: Semantics(
+        checked: prayed,
+        label: tf(context, 'markPrayed', {
+          'prayer': getPrayerName(context, index),
+        }),
+        excludeSemantics: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _togglePrayed(prayerKey),
+          child: AnimatedContainer(
+            duration: AppMotion.fast,
+            curve: AppMotion.pop,
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              gradient: prayed ? AppTheme.currentAccentGradient : null,
+              shape: BoxShape.circle,
+              border: prayed
+                  ? null
+                  : Border.all(
+                      color:
+                          AppTheme.currentTextSecondary.withValues(alpha: 0.35),
+                      width: 1.5,
+                    ),
+              boxShadow: prayed ? AppTheme.glowShadow(intensity: 0.4) : null,
+            ),
+            child: AnimatedScale(
+              duration: AppMotion.fast,
+              curve: AppMotion.pop,
+              scale: prayed ? 1 : 0,
+              child: Icon(Icons.check, size: 16, color: onGradient),
+            ),
+          ),
         ),
-        child: AnimatedScale(
-          duration: AppMotion.fast,
-          curve: AppMotion.pop,
-          scale: prayed ? 1 : 0,
-          child: Icon(Icons.check, size: 16, color: onGradient),
+      ),
+    );
+  }
+
+  /// A small label chip next to the prayer name (Suhoor/Iftar, Jumu'ah).
+  Widget _nameChip(String label, Color color, Color textColor) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: textColor,
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
         ),
+      ),
+    );
+  }
+
+  /// "- 01:23:45" countdown, always laid out LTR so the sign stays in front.
+  Widget _buildCountdown(DateTime now) {
+    final schedule = _provider.schedule;
+    if (schedule == null) return const SizedBox.shrink();
+    final remaining = schedule.next(now).time.difference(now);
+    if (remaining.inSeconds <= 0) return const SizedBox.shrink();
+    final parts = formatCountdownParts(remaining, sign: '-');
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Text(
+            parts.sign,
+            style: TextStyle(
+              color: AppTheme.currentActiveGlow.withValues(alpha: 0.7),
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            parts.time,
+            style: AppTheme.displayDigits(
+              fontSize: 18,
+              color: AppTheme.currentActiveGlow,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -982,285 +1033,263 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
     final response = _provider.response;
     if (response == null) return const SizedBox();
 
-    final localeController = AppLocaleProvider.of(context);
-    final isArabic = localeController.isArabic;
     final timings = response.timings;
-    final timeStr = westernDigits(_getTimeByIndex(timings, index));
+    final timeStr = formatPrayerClock(
+      context,
+      hhmm: _getTimeByIndex(timings, index),
+    );
     final name = getPrayerName(context, index);
 
-    // Get Ramadan label (Suhoor/Iftar) if applicable
+    // Suhoor/Iftar label during Ramadan
     String? ramadanLabel;
-    if (hijriDate != null) {
-      final prayerKey = _prayerKeys[index]; // fajr, dhuhr, asr, maghrib, isha
-      ramadanLabel = IslamicEventService.getRamadanPrayerLabel(
-        prayerKey,
-        hijriDate,
-        isArabic: isArabic,
-      );
+    if (hijriDate != null && IslamicEventService.isRamadan(hijriDate)) {
+      if (index == PrayerSchedule.fajr) ramadanLabel = t(context, 'suhoor');
+      if (index == PrayerSchedule.maghrib) ramadanLabel = t(context, 'iftar');
     }
-
-    // Format countdown using shared formatter (matches notification logic)
-    // Normal countdown to next prayer: MINUS sign "- MM:SS" or "- HH:MM:SS"
-    CountdownParts? countdownParts;
-    if (isNext && _countdown.inSeconds > 0) {
-      // Use shared formatter that handles "hide hours when 0" + western digits
-      countdownParts = formatCountdownParts(_countdown, sign: '-');
-    }
+    final isJumuah =
+        index == 1 && DateTime.now().weekday == DateTime.friday;
+    final mode = _alertModes[_prayerKeys[index]] ?? AlertMode.sound;
 
     return PressableScale(
       key: index == 0 ? TourKeyRegistry.instance.prayerCardKey : null,
       onTap: () => _showAdhanSelection(context, index, name),
-      child: Builder(
-        builder: (context) {
-          final glassStyle = GlassStyle.of(context);
-          final bool isBlurLayer = glassStyle?.isBlurLayer ?? true;
-          final bool isContentLayer = glassStyle?.isContentLayer ?? true;
+      child: Semantics(
+        button: true,
+        label: '$name, $timeStr',
+        hint: t(context, 'selectAdhan'),
+        child: Builder(
+          builder: (context) {
+            final glassStyle = GlassStyle.of(context);
+            final bool isBlurLayer = glassStyle?.isBlurLayer ?? true;
+            final bool isContentLayer = glassStyle?.isContentLayer ?? true;
 
-          Widget blurWidget = Positioned.fill(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
-                child: const SizedBox(),
+            Widget blurWidget = Positioned.fill(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(24),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
+                  child: const SizedBox(),
+                ),
               ),
-            ),
-          );
+            );
 
-          // The next prayer is a "live" card: accent-gradient fill, glowing
-          // border and an interval progress bar underneath the row.
-          Widget contentWidget = Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-            decoration: BoxDecoration(
-              gradient:
-                  isNext
-                      ? LinearGradient(
-                        begin: Alignment.centerLeft,
-                        end: Alignment.centerRight,
-                        colors:
-                            AppTheme.currentAccentGradient.colors
-                                .map(
-                                  (c) => c.withValues(
-                                    alpha: AppTheme.isLightMode ? 0.10 : 0.16,
-                                  ),
-                                )
-                                .toList(),
+            // The next prayer is a "live" card: accent-gradient fill,
+            // glowing border and an interval progress bar under the row.
+            Widget contentWidget = Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+              decoration: BoxDecoration(
+                gradient: isNext
+                    ? LinearGradient(
+                        begin: AlignmentDirectional.centerStart,
+                        end: AlignmentDirectional.centerEnd,
+                        colors: AppTheme.currentAccentGradient.colors
+                            .map(
+                              (c) => c.withValues(
+                                alpha: AppTheme.isLightMode ? 0.10 : 0.16,
+                              ),
+                            )
+                            .toList(),
                       )
-                      : null,
-              color:
-                  isNext
-                      ? null
-                      : (AppTheme.isLightMode
-                          ? Colors.white
-                          : Colors.white.withValues(alpha: 0.08)),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color:
-                    isNext
-                        ? AppTheme.currentActiveGlow.withValues(alpha: 0.55)
-                        : AppTheme.isLightMode
-                        ? AppTheme.lightDivider
-                        : AppTheme.inactiveBorder,
-                width: isNext ? 1.5 : 1,
-              ),
-              boxShadow:
-                  isNext
-                      ? AppTheme.glowShadow(intensity: 0.7)
+                    : null,
+                color: isNext
+                    ? null
+                    : (AppTheme.isLightMode
+                        ? Colors.white
+                        : Colors.white.withValues(alpha: 0.08)),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: isNext
+                      ? AppTheme.currentActiveGlow.withValues(alpha: 0.55)
                       : AppTheme.isLightMode
-                      ? [
-                        BoxShadow(
-                          color: const Color(
-                            0xFF8A7A55,
-                          ).withValues(alpha: 0.10),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ]
-                      : null,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    // Alert mode toggle button
-                    PrayerAlertModeButton(
-                      key:
-                          index == 0
-                              ? TourKeyRegistry.instance.prayerAlertModeKey
-                              : null,
-                      mode: _alertModes[_prayerKeys[index]] ?? AlertMode.sound,
-                      onTap: () => _toggleAlertMode(index),
-                    ),
-                    const SizedBox(width: 16),
-                    // Prayer name + Ramadan label
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Text(
-                            name,
-                            style: TextStyle(
-                              color: AppTheme.currentTextPrimary,
-                              fontSize: 20,
-                              fontWeight:
-                                  isNext ? FontWeight.bold : FontWeight.w500,
+                          ? AppTheme.lightDivider
+                          : AppTheme.inactiveBorder,
+                  width: isNext ? 1.5 : 1,
+                ),
+                boxShadow: isNext
+                    ? AppTheme.glowShadow(intensity: 0.7)
+                    : AppTheme.isLightMode
+                        ? [
+                            BoxShadow(
+                              color: const Color(0xFF8A7A55)
+                                  .withValues(alpha: 0.10),
+                              blurRadius: 12,
+                              offset: const Offset(0, 4),
                             ),
-                          ),
-                          if (ramadanLabel != null) ...[
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.purple.withValues(alpha: 0.2),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: Colors.purple.withValues(alpha: 0.4),
-                                ),
-                              ),
-                              child: Text(
-                                ramadanLabel,
-                                style: TextStyle(
-                                  color: Colors.purple.shade300,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
-                          // Jumu'ah chip on Dhuhr every Friday
-                          if (index == 1 &&
-                              DateTime.now().weekday == DateTime.friday) ...[
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppTheme.currentActiveGlow.withValues(
-                                  alpha: 0.15,
-                                ),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: AppTheme.currentActiveGlow.withValues(
-                                    alpha: 0.45,
-                                  ),
-                                ),
-                              ),
-                              child: Text(
-                                t(context, 'jumuah'),
-                                style: TextStyle(
-                                  color: AppTheme.currentActiveGlow,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                          ]
+                        : null,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      // Alert mode toggle button
+                      PrayerAlertModeButton(
+                        key: index == 0
+                            ? TourKeyRegistry.instance.prayerAlertModeKey
+                            : null,
+                        mode: mode,
+                        semanticLabel: tf(context, 'alertModeLabel', {
+                          'prayer': name,
+                          'mode': t(context, _alertModeKey(mode)),
+                        }),
+                        onTap: () => _toggleAlertMode(index),
                       ),
-                    ),
-                    // Journal check — appears once the prayer time passes
-                    if (_journalEnabled && _isPrayerPassed(index)) ...[
-                      _buildPrayedCheck(_prayerKeys[index]),
                       const SizedBox(width: 12),
-                    ],
-                    // Time or countdown
-                    if (isNext && countdownParts != null) ...[
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            timeStr,
-                            style: TextStyle(
-                              color: AppTheme.currentTextSecondary.withValues(
-                                alpha: 0.7,
-                              ),
-                              fontSize: 14,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          // Countdown with separate sign and time for visual balance
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.baseline,
-                            textBaseline: TextBaseline.alphabetic,
-                            children: [
-                              Text(
-                                countdownParts.sign,
+                      // Prayer name + Ramadan / Jumu'ah chips; everything
+                      // shrinks (ellipsis) before it could overflow
+                      Expanded(
+                        flex: 3,
+                        child: Row(
+                          children: [
+                            Flexible(
+                              flex: 3,
+                              child: Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  color: AppTheme.currentActiveGlow.withValues(
-                                    alpha: 0.7,
-                                  ),
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.currentTextPrimary,
+                                  fontSize: 20,
+                                  fontWeight: isNext
+                                      ? FontWeight.bold
+                                      : FontWeight.w500,
                                 ),
                               ),
-                              const SizedBox(width: 4),
-                              Text(
-                                countdownParts.time,
-                                style: AppTheme.displayDigits(
-                                  fontSize: 18,
-                                  color: AppTheme.currentActiveGlow,
+                            ),
+                            if (ramadanLabel != null) ...[
+                              const SizedBox(width: 6),
+                              Flexible(
+                                flex: 2,
+                                child: _nameChip(
+                                  ramadanLabel,
+                                  Colors.purple,
+                                  AppTheme.isLightMode
+                                      ? Colors.purple.shade700
+                                      : Colors.purple.shade200,
                                 ),
                               ),
                             ],
-                          ),
-                        ],
-                      ),
-                    ] else ...[
-                      Text(
-                        timeStr,
-                        style: TextStyle(
-                          color: AppTheme.currentTextPrimary,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w500,
+                            // Jumu'ah chip on Dhuhr every Friday
+                            if (isJumuah) ...[
+                              const SizedBox(width: 6),
+                              Flexible(
+                                flex: 2,
+                                child: _nameChip(
+                                  t(context, 'jumuah'),
+                                  AppTheme.currentActiveGlow,
+                                  AppTheme.currentActiveGlow,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
+                      // Journal check — appears once the prayer time passes
+                      if (_journalVisible && _isPrayerPassed(index)) ...[
+                        const SizedBox(width: 8),
+                        _buildPrayedCheck(context, index),
+                        const SizedBox(width: 8),
+                      ] else
+                        const SizedBox(width: 8),
+                      // Time, plus the live countdown on the next prayer
+                      if (isNext)
+                        Flexible(
+                          flex: 2,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  timeStr,
+                                  style: TextStyle(
+                                    color: AppTheme.currentTextSecondary
+                                        .withValues(alpha: 0.7),
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                ValueListenableBuilder<DateTime>(
+                                  valueListenable: clock,
+                                  builder: (context, now, _) =>
+                                      _buildCountdown(now),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else
+                        Flexible(
+                          flex: 2,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: Text(
+                              timeStr,
+                              style: TextStyle(
+                                color: AppTheme.currentTextPrimary,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
+                  ),
+                  if (isNext) ...[
+                    const SizedBox(height: 14),
+                    ValueListenableBuilder<DateTime>(
+                      valueListenable: clock,
+                      builder: (context, now, _) =>
+                          _buildIntervalProgressBar(now),
+                    ),
                   ],
-                ),
-                if (isNext) ...[
-                  const SizedBox(height: 14),
-                  _buildIntervalProgressBar(),
                 ],
-              ],
-            ),
-          );
+              ),
+            );
 
-          if (isBlurLayer && !isContentLayer) {
+            if (isBlurLayer && !isContentLayer) {
+              return Stack(
+                fit: StackFit.loose,
+                children: [
+                  blurWidget,
+                  Opacity(opacity: 0.0, child: contentWidget),
+                ],
+              );
+            } else if (!isBlurLayer && isContentLayer) {
+              return contentWidget;
+            }
+
             return Stack(
               fit: StackFit.loose,
-              children: [
-                blurWidget,
-                Opacity(opacity: 0.0, child: contentWidget),
-              ],
+              children: [blurWidget, contentWidget],
             );
-          } else if (!isBlurLayer && isContentLayer) {
-            return contentWidget;
-          }
-
-          return Stack(
-            fit: StackFit.loose,
-            children: [blurWidget, contentWidget],
-          );
-        },
+          },
+        ),
       ),
     );
+  }
+
+  static String _alertModeKey(AlertMode mode) {
+    switch (mode) {
+      case AlertMode.sound:
+        return 'alertSound';
+      case AlertMode.vibrate:
+        return 'alertVibrate';
+      case AlertMode.silent:
+        return 'alertSilent';
+    }
   }
 
   /// Live Suhoor/Iftar countdown line during Ramadan, null without data.
   /// Before Fajr → Suhoor ends in X; before Maghrib → Iftar in X;
   /// after Maghrib → countdown to tomorrow's Suhoor end.
-  String? _ramadanCountdownText(BuildContext context) {
-    final response = _provider.response;
-    if (response == null) return null;
-
+  String? _ramadanCountdownText(BuildContext context, DateTime now) {
     final schedule = _provider.schedule;
     if (schedule == null) return null;
-    final now = DateTime.now();
     final fajr = schedule.times[PrayerSchedule.fajr];
     final maghrib = schedule.times[PrayerSchedule.maghrib];
 
@@ -1281,15 +1310,9 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
     return '$label ${parts.time}';
   }
 
-  /// Fraction (0..1) of the interval between the previous prayer and the
-  /// next one that has already elapsed, or null without data.
-  double? _nextPrayerIntervalProgress() {
-    return _provider.schedule?.progress(DateTime.now());
-  }
-
   /// Thin gradient bar inside the live card filling toward the next prayer.
-  Widget _buildIntervalProgressBar() {
-    final progress = _nextPrayerIntervalProgress();
+  Widget _buildIntervalProgressBar(DateTime now) {
+    final progress = _provider.schedule?.progress(now);
     if (progress == null) return const SizedBox.shrink();
 
     return Container(
@@ -1323,7 +1346,9 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
       context,
       prayerKey: prayerKey,
       prayerName: prayerName,
-      onChanged: () => setState(() {}),
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
     );
   }
 
@@ -1352,13 +1377,8 @@ enum _GpsToastStatus { loading, success, error }
 class _GpsToast extends StatefulWidget {
   final ValueNotifier<_GpsToastStatus> status;
   final ValueNotifier<String> city;
-  final bool isArabic;
 
-  const _GpsToast({
-    required this.status,
-    required this.city,
-    required this.isArabic,
-  });
+  const _GpsToast({required this.status, required this.city});
 
   @override
   State<_GpsToast> createState() => _GpsToastState();
@@ -1381,7 +1401,8 @@ class _GpsToastState extends State<_GpsToast> with TickerProviderStateMixin {
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 900),
-    )..repeat(reverse: true);
+      value: 1,
+    );
 
     _slideAnim = Tween<Offset>(
       begin: const Offset(0, 2),
@@ -1393,9 +1414,21 @@ class _GpsToastState extends State<_GpsToast> with TickerProviderStateMixin {
       end: 1.0,
     ).animate(CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut));
 
-    _slideCtrl.forward();
     widget.status.addListener(_rebuild);
     widget.city.addListener(_rebuild);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduce motion: appear in place, no pulsing icon
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _slideCtrl.value = 1;
+      _pulseCtrl.value = 1;
+    } else {
+      if (_slideCtrl.value == 0) _slideCtrl.forward();
+      if (!_pulseCtrl.isAnimating) _pulseCtrl.repeat(reverse: true);
+    }
   }
 
   void _rebuild() {
@@ -1426,12 +1459,16 @@ class _GpsToastState extends State<_GpsToast> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final status = widget.status.value;
     final city = widget.city.value;
-    final isArabic = widget.isArabic;
+    final inset = MediaQuery.viewPaddingOf(context);
 
+    // Above the floating nav bar (which floats above the system bar)
     return Positioned(
-      bottom: MediaQuery.of(context).padding.bottom + 28,
-      left: 20,
-      right: 20,
+      bottom: inset.bottom +
+          FloatingNavBar.navBarBottomMargin +
+          FloatingNavBar.navBarHeight +
+          12,
+      left: 20 + inset.left,
+      right: 20 + inset.right,
       child: SlideTransition(
         position: _slideAnim,
         child: Material(
@@ -1462,13 +1499,17 @@ class _GpsToastState extends State<_GpsToast> with TickerProviderStateMixin {
               ],
             ),
             child: Directionality(
-              textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-              child: Row(
-                children: [
-                  _buildIconSlot(status),
-                  const SizedBox(width: 14),
-                  Expanded(child: _buildTextSlot(status, city, isArabic)),
-                ],
+              textDirection: AppLocaleProvider.of(context).textDirection,
+              child: Semantics(
+                liveRegion: true,
+                container: true,
+                child: Row(
+                  children: [
+                    _buildIconSlot(status),
+                    const SizedBox(width: 14),
+                    Expanded(child: _buildTextSlot(context, status, city)),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1524,26 +1565,26 @@ class _GpsToastState extends State<_GpsToast> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildTextSlot(_GpsToastStatus status, String city, bool isArabic) {
+  Widget _buildTextSlot(
+    BuildContext context,
+    _GpsToastStatus status,
+    String city,
+  ) {
     late String title;
     late String subtitle;
 
     switch (status) {
       case _GpsToastStatus.loading:
-        title = isArabic ? 'جاري تحديد موقعك...' : 'Finding your location…';
-        subtitle = isArabic ? 'يرجى الانتظار' : 'Please wait';
+        title = t(context, 'findingLocation');
+        subtitle = t(context, 'pleaseWait');
         break;
       case _GpsToastStatus.success:
-        title =
-            city.isNotEmpty
-                ? city
-                : (isArabic ? 'تم تحديد الموقع' : 'Location found');
-        subtitle = isArabic ? 'تم تحديث أوقات الصلاة' : 'Prayer times updated';
+        title = city.isNotEmpty ? city : t(context, 'locationFound');
+        subtitle = t(context, 'prayerTimesUpdated');
         break;
       case _GpsToastStatus.error:
-        title = isArabic ? 'تعذّر تحديد الموقع' : 'Location unavailable';
-        subtitle =
-            isArabic ? 'يتم استخدام البيانات المحفوظة' : 'Using saved data';
+        title = t(context, 'locationUnavailable');
+        subtitle = t(context, 'usingSavedData');
         break;
     }
 
@@ -1551,8 +1592,8 @@ class _GpsToastState extends State<_GpsToast> with TickerProviderStateMixin {
       duration: const Duration(milliseconds: 240),
       child: Column(
         key: ValueKey(status),
-        crossAxisAlignment:
-            isArabic ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        // `start` already follows the text direction (right edge in RTL)
+        crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(

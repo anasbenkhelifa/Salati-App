@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../core/localization/app_locale_provider.dart';
+import '../core/localization/strings.dart';
+import '../core/localization/western_digits.dart';
 import '../services/apk_update_service.dart';
 import '../services/update_service.dart';
 
@@ -65,13 +66,6 @@ class _UpdateDialogState extends State<_UpdateDialog>
       _pendingPath = null;
       _install(path);
     }
-  }
-
-  String _l(String lang,
-      {required String ar, required String fr, required String en}) {
-    if (lang == 'ar') return ar;
-    if (lang == 'fr') return fr;
-    return en;
   }
 
   Future<void> _startUpdate() async {
@@ -149,58 +143,34 @@ class _UpdateDialogState extends State<_UpdateDialog>
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final lang = AppLocaleProvider.of(context).locale.languageCode;
 
-    final title = _l(lang,
-        ar: 'تحديث متاح 🚀',
-        fr: 'Mise à jour disponible 🚀',
-        en: 'Update Available 🚀');
+    final title = t(context, 'updateAvailable');
 
     final String body;
     switch (_phase) {
       case _Phase.needsPermission:
-        body = _l(lang,
-            ar: 'اسمح لصلاتي بتثبيت التحديثات من إعدادات النظام، ثم اضغط "تحديث الآن" مجدداً.',
-            fr: 'Autorisez Salati à installer les mises à jour dans les réglages système, puis réessayez.',
-            en: 'Allow Salati to install updates in the system settings, then tap "Update Now" again.');
+        body = t(context, 'updateNeedsPermission');
         break;
       case _Phase.downloading:
-        body = _l(lang,
-            ar: 'جاري تنزيل التحديث...',
-            fr: 'Téléchargement de la mise à jour...',
-            en: 'Downloading the update...');
+        body = t(context, 'updateDownloading');
         break;
       case _Phase.readyToInstall:
-        body = _l(lang,
-            ar: 'اكتمل التنزيل. اضغط "تثبيت" لإكمال التحديث.',
-            fr: 'Téléchargement terminé. Appuyez sur « Installer » pour terminer.',
-            en: 'Download complete. Tap "Install" to finish the update.');
+        body = t(context, 'updateReadyToInstall');
         break;
       case _Phase.error:
-        body = _integrityFailed
-            ? _l(lang,
-                ar: 'فشل التحقق من سلامة الملف. لم يتم التثبيت. حاول مجدداً.',
-                fr: 'Échec de la vérification d\'intégrité. Installation annulée. Réessayez.',
-                en: 'Integrity check failed. The update was not installed. Please try again.')
-            : _l(lang,
-                ar: 'تعذر التنزيل. تحقق من الاتصال وحاول مجدداً.',
-                fr: 'Échec du téléchargement. Vérifiez la connexion et réessayez.',
-                en: 'Download failed. Check your connection and try again.');
+        body = t(
+          context,
+          _integrityFailed ? 'updateIntegrityFailed' : 'updateDownloadFailed',
+        );
         break;
       case _Phase.idle:
-        body = _l(lang,
-            ar: 'نسخة جديدة من صلاتي جاهزة. سيتم التنزيل والتثبيت داخل التطبيق.',
-            fr: 'Une nouvelle version de Salati est prête. Téléchargement et installation dans l\'application.',
-            en: 'A new version of Salati is ready. It downloads and installs right inside the app.');
+        body = t(context, 'updateIdle');
     }
 
-    final updateButton = _l(lang,
-        ar: 'تحديث الآن', fr: 'Mettre à jour', en: 'Update Now');
-    final retryButton =
-        _l(lang, ar: 'إعادة المحاولة', fr: 'Réessayer', en: 'Retry');
-    final installButton =
-        _l(lang, ar: 'تثبيت', fr: 'Installer', en: 'Install');
-    final laterButton = _l(lang, ar: 'لاحقاً', fr: 'Plus tard', en: 'Later');
+    final updateButton = t(context, 'updateNow');
+    final retryButton = t(context, 'retry');
+    final installButton = t(context, 'install');
+    final laterButton = t(context, 'later');
 
     final String actionLabel;
     final VoidCallback actionTap;
@@ -227,6 +197,8 @@ class _UpdateDialogState extends State<_UpdateDialog>
     return PopScope(
       canPop: !widget.forced,
       child: AlertDialog(
+        // Long changelogs / large fonts / landscape: scroll, never overflow
+        scrollable: true,
         backgroundColor: colorScheme.surface,
         title: Text(title),
         content: Column(
@@ -261,7 +233,7 @@ class _UpdateDialogState extends State<_UpdateDialog>
               ),
               const SizedBox(height: 6),
               Text(
-                '${(_progress * 100).toStringAsFixed(0)}%',
+                westernDigits('${(_progress * 100).toStringAsFixed(0)}%'),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
