@@ -13,7 +13,17 @@ import java.util.*
 
 /**
  * Helper class for scheduling Adhan alarms using AlarmManager.
- * Uses setExactAndAllowWhileIdle() for reliable firing even in Doze mode.
+ *
+ * Model: ONE pending alarm per prayer (request code 5000+id), always armed for
+ * that prayer's next real occurrence, chosen from yesterday/today/tomorrow's
+ * cached instants. This keeps the chain alive forever (after Isha, Fajr is
+ * already armed for tomorrow), handles Isha after midnight at high latitudes,
+ * and every fired alarm simply re-runs [scheduleUpcoming].
+ *
+ * Times come from the absolute epoch instants Flutter stores per date
+ * (`FajrMs`…), which are DST-safe and independent of the device timezone.
+ * Exact alarms are used when permitted; otherwise an inexact allow-while-idle
+ * alarm is set instead of crashing with SecurityException.
  */
 object AdhanAlarmScheduler {
     
@@ -27,6 +37,8 @@ object AdhanAlarmScheduler {
     // real alarm for that same day is scheduled
     private const val NATIVE_PREFS_NAME = "adhan_live_prefs"
     private const val KEY_FALLBACK_FAJR_DATE = "fallback_fajr_date"
+    // Written by AdhanAlarmReceiver: the last occurrence that actually fired
+    const val KEY_LAST_FIRED_OCCURRENCE = "last_fired_occurrence"
     
     // Prayer IDs for alarm identification
     const val PRAYER_FAJR = 0
@@ -49,6 +61,31 @@ object AdhanAlarmScheduler {
         }
     }
     
+    /**
+     * Arm [pendingIntent] at [triggerAtMillis] (RTC_WAKEUP, fires in Doze).
+     * Uses an exact alarm when the app may schedule them, otherwise (Android 12+
+     * with "Alarms & reminders" off, or Android 14+ default-denied) an inexact
+     * allow-while-idle alarm — a few minutes late beats never, and beats the
+     * SecurityException the exact call would throw.
+     */
+    fun setAlarmSafely(context: Context, triggerAtMillis: Long, pendingIntent: PendingIntent) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        try {
+            if (isExactAlarmAllowed(context)) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+                return
+            }
+            Log.w(TAG, "Exact alarms not permitted - using inexact alarm for ${Date(triggerAtMillis)}")
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Exact alarm refused (${e.message}) - using inexact alarm")
+        }
+        try {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to set alarm: ${e.message}")
+        }
+    }
+
     /**
      * Get intent to open exact alarm settings (Android 12+)
      */
@@ -85,26 +122,17 @@ object AdhanAlarmScheduler {
     }
     
     /**
-     * Schedule alarm for a specific prayer
+     * Schedule the alarm for one prayer occurrence (replaces any pending alarm
+     * for the same prayer id), plus its pre-adhan reminder.
      */
     fun scheduleAlarm(
         context: Context,
         prayerId: Int,
         prayerName: String,
         prayerTime: String,
-        epochMillis: Long
+        epochMillis: Long,
+        occurrenceKey: String = "${prayerName}_${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(epochMillis))}"
     ) {
-        if (!isExactAlarmAllowed(context)) {
-            Log.w(TAG, "Exact alarms not allowed, cannot schedule $prayerName")
-            return
-        }
-        
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        
-        // Build occurrence key for mute checking
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val occurrenceKey = "${prayerName}_${dateFormat.format(Date(epochMillis))}"
-        
         val intent = Intent(context, AdhanAlarmReceiver::class.java).apply {
             putExtra(AdhanAlarmReceiver.EXTRA_PRAYER_ID, prayerId)
             putExtra(AdhanAlarmReceiver.EXTRA_PRAYER_NAME, prayerName)
@@ -112,57 +140,19 @@ object AdhanAlarmScheduler {
             putExtra(AdhanAlarmReceiver.EXTRA_SCHEDULED_TIME, epochMillis)
             putExtra(AdhanAlarmReceiver.EXTRA_OCCURRENCE_KEY, occurrenceKey)
         }
-        
+
         val pendingIntent = PendingIntent.getBroadcast(
             context,
             ALARM_REQUEST_CODE_BASE + prayerId,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        
-        // Use setExactAndAllowWhileIdle for reliable firing in Doze
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarmManager.setExactAndAllowWhileIdle(
-                AlarmManager.RTC_WAKEUP,
-                epochMillis,
-                pendingIntent
-            )
-        } else {
-            alarmManager.setExact(
-                AlarmManager.RTC_WAKEUP,
-                epochMillis,
-                pendingIntent
-            )
-        }
-        
-        Log.d(TAG, "Scheduled $prayerName alarm for ${Date(epochMillis)}")
 
-        // A real Fajr alarm supersedes the tomorrow-Fajr fallback for the same
-        // day. Cancel the fallback so it can't fire a second Adhan at
-        // yesterday's (slightly drifted) Fajr time.
-        if (prayerId == PRAYER_FAJR) {
-            cancelTomorrowFajrIfSameDay(context, epochMillis)
-        }
+        setAlarmSafely(context, epochMillis, pendingIntent)
+        Log.d(TAG, "Scheduled $prayerName alarm for ${Date(epochMillis)} ($occurrenceKey)")
 
-        // Also schedule pre-adhan reminder if enabled
+        // Also schedule (or cancel) the pre-adhan reminder
         schedulePreAdhanIfEnabled(context, prayerId, prayerName, epochMillis)
-    }
-
-    /**
-     * Cancel the tomorrow-Fajr fallback alarm if it targets the same day as a
-     * real Fajr alarm that was just scheduled.
-     */
-    private fun cancelTomorrowFajrIfSameDay(context: Context, realFajrEpochMillis: Long) {
-        val prefs = context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE)
-        val fallbackDate = prefs.getString(KEY_FALLBACK_FAJR_DATE, null) ?: return
-
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val realAlarmDate = dateFormat.format(Date(realFajrEpochMillis))
-
-        if (fallbackDate == realAlarmDate) {
-            cancelTomorrowFajr(context)
-            Log.d(TAG, "Cancelled tomorrow-Fajr fallback for $fallbackDate (real Fajr alarm scheduled)")
-        }
     }
 
     /**
@@ -202,6 +192,7 @@ object AdhanAlarmScheduler {
         val globalEnabled = prefs.getBoolean("flutter.pre_adhan_enabled", true)
         if (!globalEnabled) {
             Log.d(TAG, "Pre-adhan disabled globally, skipping for $prayerName")
+            cancelPreAdhanAlarm(context, prayerId)
             return
         }
 
@@ -210,6 +201,7 @@ object AdhanAlarmScheduler {
         val prayerEnabled = prefs.getBoolean("flutter.pre_adhan_$prayerKey", true)
         if (!prayerEnabled) {
             Log.d(TAG, "Pre-adhan disabled for $prayerName, skipping")
+            cancelPreAdhanAlarm(context, prayerId)
             return
         }
 
@@ -232,7 +224,6 @@ object AdhanAlarmScheduler {
         prayerTime: String,
         delayMs: Long
     ) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val triggerTime = System.currentTimeMillis() + delayMs
         
         // Use a special request code for test alarms to not interfere with real alarms
@@ -257,21 +248,8 @@ object AdhanAlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         
-        // Use setExactAndAllowWhileIdle for reliable firing in Doze
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarmManager.setExactAndAllowWhileIdle(
-                AlarmManager.RTC_WAKEUP,
-                triggerTime,
-                pendingIntent
-            )
-        } else {
-            alarmManager.setExact(
-                AlarmManager.RTC_WAKEUP,
-                triggerTime,
-                pendingIntent
-            )
-        }
-        
+        setAlarmSafely(context, triggerTime, pendingIntent)
+
         Log.d(TAG, "Scheduled TEST $prayerName alarm for ${Date(triggerTime)} (in ${delayMs}ms)")
     }
     
@@ -289,17 +267,12 @@ object AdhanAlarmScheduler {
         prayerEpochMillis: Long,
         minutesBefore: Int
     ) {
-        if (!isExactAlarmAllowed(context)) {
-            Log.w(TAG, "Exact alarms not allowed, cannot schedule pre-adhan for $prayerName")
-            return
-        }
-        
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val reminderTime = prayerEpochMillis - (minutesBefore * 60 * 1000L)
         
         // Only schedule if the reminder time is in the future
         if (reminderTime <= System.currentTimeMillis()) {
             Log.d(TAG, "Pre-adhan time already passed for $prayerName, skipping")
+            cancelPreAdhanAlarm(context, prayerId)
             return
         }
         
@@ -307,6 +280,7 @@ object AdhanAlarmScheduler {
             putExtra(PreAdhanReceiver.EXTRA_PRAYER_ID, prayerId)
             putExtra(PreAdhanReceiver.EXTRA_PRAYER_NAME, prayerName)
             putExtra(PreAdhanReceiver.EXTRA_MINUTES_UNTIL, minutesBefore)
+            putExtra(PreAdhanReceiver.EXTRA_PRAYER_EPOCH, prayerEpochMillis)
         }
         
         val pendingIntent = PendingIntent.getBroadcast(
@@ -316,20 +290,8 @@ object AdhanAlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarmManager.setExactAndAllowWhileIdle(
-                AlarmManager.RTC_WAKEUP,
-                reminderTime,
-                pendingIntent
-            )
-        } else {
-            alarmManager.setExact(
-                AlarmManager.RTC_WAKEUP,
-                reminderTime,
-                pendingIntent
-            )
-        }
-        
+        setAlarmSafely(context, reminderTime, pendingIntent)
+
         Log.d(TAG, "Scheduled pre-adhan for $prayerName at ${Date(reminderTime)} ($minutesBefore min before)")
     }
     
@@ -383,102 +345,124 @@ object AdhanAlarmScheduler {
     }
     
     /**
-     * Schedule the next upcoming prayer alarm from cache
+     * One calendar day of prayer times.
+     * @param epochs absolute instants (ms) of Fajr..Isha, strictly increasing
+     * @param labels display "HH:mm" wall-clock strings at the prayer location
+     * @param isProjected true when the date wasn't in the multi-day cache and
+     *        the legacy single-day times were projected onto it (stale data)
      */
-    fun scheduleNextAlarm(context: Context) {
-        Log.d(TAG, "Scheduling next alarm from cache...")
+    class PrayerDay(
+        val dateKey: String,
+        val epochs: LongArray,
+        val labels: Array<String>,
+        val sunriseEpoch: Long?,
+        val nextFajrEpoch: Long?,
+        val isProjected: Boolean
+    )
 
-        val timings = getTimingsForDate(context, Calendar.getInstance())
-        if (timings == null) {
-            Log.w(TAG, "No cached prayer times, cannot schedule")
-            return
-        }
-        
-        val now = System.currentTimeMillis()
-        var nextPrayerId = -1
-        var nextPrayerTime = Long.MAX_VALUE
-        var nextPrayerName = ""
-        var nextPrayerTimeStr = ""
-        
-        // Find the next upcoming prayer
-        for (i in 0..4) {
-            val prayerName = prayerNames[i]
-            val timeStr = timings[prayerName] ?: continue
-            val prayerEpoch = parseTimeToEpoch(timeStr)
-            
-            if (prayerEpoch > now && prayerEpoch < nextPrayerTime) {
-                nextPrayerId = i
-                nextPrayerTime = prayerEpoch
-                nextPrayerName = prayerName
-                nextPrayerTimeStr = timeStr
+    /** Calendar for today + [offsetDays] (device timezone). */
+    fun dayOffset(offsetDays: Int): Calendar =
+        Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, offsetDays) }
+
+    /**
+     * Next occurrence of every prayer, chosen across yesterday/today/tomorrow.
+     * Element i is (day, epoch) for prayer i, or null if unknown.
+     */
+    fun nextOccurrences(context: Context, now: Long = System.currentTimeMillis()): Array<Pair<PrayerDay, Long>?> {
+        val days = (-1..1).mapNotNull { getPrayerDay(context, dayOffset(it)) }
+        val lastFired = context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_FIRED_OCCURRENCE, null)
+        return Array(5) { i ->
+            var best: Pair<PrayerDay, Long>? = null
+            for (d in days) {
+                val e = d.epochs[i]
+                if (e <= now) continue
+                // An occurrence that already fired (e.g. an inexact alarm that
+                // ran a little early) must not be re-armed.
+                if (occurrenceKey(i, d) == lastFired) continue
+                if (best == null || e < best.second) best = d to e
             }
-        }
-        
-        if (nextPrayerId >= 0) {
-            scheduleAlarm(context, nextPrayerId, nextPrayerName, nextPrayerTimeStr, nextPrayerTime)
-        } else {
-            Log.d(TAG, "No more prayers today, will reschedule tomorrow")
-            // Tomorrow's Fajr will be scheduled when prayer times are refreshed
+            best
         }
     }
-    
+
+    fun occurrenceKey(prayerId: Int, day: PrayerDay): String = "${prayerNames[prayerId]}_${day.dateKey}"
+
+    /**
+     * (Re)arm every prayer's alarm for its next occurrence, plus pre-adhan
+     * reminders and the midnight refresh. Idempotent — call it from every
+     * entry point (app open, each fired alarm, midnight, boot, time/timezone
+     * change, exact-alarm permission change, app update).
+     */
+    fun scheduleUpcoming(context: Context): Int {
+        var scheduled = 0
+        try {
+            val next = nextOccurrences(context)
+            for (i in 0..4) {
+                val occ = next[i]
+                if (occ == null) {
+                    cancelAlarm(context, i)
+                    cancelPreAdhanAlarm(context, i)
+                    continue
+                }
+                val (day, epoch) = occ
+                scheduleAlarm(context, i, prayerNames[i], day.labels[i], epoch, occurrenceKey(i, day))
+                scheduled++
+            }
+            // Legacy separate tomorrow-Fajr fallback is superseded by the
+            // per-prayer next-occurrence model; make sure an old one can't fire.
+            cancelTomorrowFajr(context)
+            Log.d(TAG, "scheduleUpcoming: $scheduled prayer alarms armed")
+        } catch (e: Exception) {
+            Log.e(TAG, "scheduleUpcoming failed: ${e.message}", e)
+        }
+        MidnightRefreshReceiver.scheduleMidnightAlarm(context)
+        LiveNotification.scheduleWindowAlarm(context)
+        return scheduled
+    }
+
+    /** Kept for existing callers: re-arms everything. */
+    fun scheduleNextAlarm(context: Context) {
+        scheduleUpcoming(context)
+    }
+
     /**
      * Reschedule all alarms from cache (called on boot/time change)
      */
     fun rescheduleFromCache(context: Context) {
         Log.d(TAG, "Rescheduling all alarms from cache...")
-        
-        // Cancel existing alarms first
         cancelAllAlarms(context)
-        
-        // Schedule the next prayer
-        scheduleNextAlarm(context)
+        scheduleUpcoming(context)
     }
-    
-    /**
-     * Schedule all remaining prayers for today
-     */
+
+    /** Kept for existing callers: re-arms everything. */
     fun scheduleAllTodayAlarms(context: Context) {
-        Log.d(TAG, "Scheduling all today's alarms from cache...")
-
-        val timings = getTimingsForDate(context, Calendar.getInstance())
-        if (timings == null) {
-            Log.w(TAG, "No cached prayer times")
-            return
-        }
-        
-        val now = System.currentTimeMillis()
-        var scheduledCount = 0
-        
-        for (i in 0..4) {
-            val prayerName = prayerNames[i]
-            val timeStr = timings[prayerName] ?: continue
-            val prayerEpoch = parseTimeToEpoch(timeStr)
-            
-            // Only schedule future prayers
-            if (prayerEpoch > now) {
-                scheduleAlarm(context, i, prayerName, timeStr, prayerEpoch)
-                scheduledCount++
-            }
-        }
-
-        Log.d(TAG, "Scheduled $scheduledCount alarms for today")
-
-        // Keep the overnight fallback armed for tomorrow's Fajr (the real Fajr
-        // alarm scheduled above only covers today)
-        scheduleTomorrowFajr(context)
+        scheduleUpcoming(context)
     }
-    
+
+    /** Kept for existing callers: re-arms everything (Fajr included). */
+    fun scheduleTomorrowFajr(context: Context) {
+        scheduleUpcoming(context)
+    }
+
     /**
-     * Get the five prayer timings for a specific calendar date.
-     *
-     * Primary source: the multi-day cache written by Flutter
-     * (`flutter.cached_prayer_times_by_date`, ~30 days of exact per-date
-     * times) so alarms stay accurate for weeks while fully offline.
-     * Fallback: the legacy single-day cache projected onto the requested
-     * date (the pre-multi-day behavior, ~1 min drift per unopened day).
+     * Display timings ("HH:mm") for a calendar date, or null if nothing cached.
      */
     fun getTimingsForDate(context: Context, date: Calendar): Map<String, String>? {
+        val day = getPrayerDay(context, date) ?: return null
+        return prayerNames.indices.associate { prayerNames[it] to day.labels[it] }
+    }
+
+    /**
+     * Prayer times for a calendar date.
+     *
+     * Primary source: the multi-day cache written by Flutter
+     * (`flutter.cached_prayer_times_by_date`) with absolute instants
+     * (`FajrMs`…). Older caches without instants are interpreted as wall-clock
+     * times on that date. Fallback: the legacy single-day cache projected onto
+     * the requested date (stale, flagged [PrayerDay.isProjected]).
+     */
+    fun getPrayerDay(context: Context, date: Calendar): PrayerDay? {
         val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
         val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date.time)
 
@@ -487,18 +471,9 @@ object AdhanAlarmScheduler {
             try {
                 val dayJson = JSONObject(byDateJson).optJSONObject(dateKey)
                 if (dayJson != null) {
-                    val timings = mapOf(
-                        "Fajr" to dayJson.optString("Fajr", ""),
-                        "Dhuhr" to dayJson.optString("Dhuhr", ""),
-                        "Asr" to dayJson.optString("Asr", ""),
-                        "Maghrib" to dayJson.optString("Maghrib", ""),
-                        "Isha" to dayJson.optString("Isha", "")
-                    )
-                    if (timings.values.none { it.isEmpty() }) {
-                        return timings
-                    }
+                    val day = prayerDayFromJson(dateKey, date, dayJson, isProjected = false)
+                    if (day != null) return day
                 }
-                Log.d(TAG, "No multi-day entry for $dateKey, using legacy cache")
             } catch (e: Exception) {
                 Log.e(TAG, "Error parsing multi-day cache: $e")
             }
@@ -506,146 +481,69 @@ object AdhanAlarmScheduler {
 
         val legacyJson = prefs.getString("flutter.cached_prayer_times_json", null)
         if (legacyJson.isNullOrEmpty()) return null
-        return parsePrayerTimes(legacyJson)
-    }
-
-    /**
-     * Parse prayer times JSON to map
-     */
-    private fun parsePrayerTimes(json: String): Map<String, String>? {
         return try {
-            val root = JSONObject(json)
+            val root = JSONObject(legacyJson)
             val data = root.optJSONObject("data") ?: root
             val timings = data.optJSONObject("timings") ?: return null
-            
-            mapOf(
-                "Fajr" to (timings.optString("Fajr", "") ?: ""),
-                "Dhuhr" to (timings.optString("Dhuhr", "") ?: ""),
-                "Asr" to (timings.optString("Asr", "") ?: ""),
-                "Maghrib" to (timings.optString("Maghrib", "") ?: ""),
-                "Isha" to (timings.optString("Isha", "") ?: "")
-            )
+            // Instants in the legacy blob belong to ITS day; for any other
+            // date project the wall-clock strings instead.
+            val legacyDayKey = prefs.getString("flutter.cached_prayer_times_date", null)
+            val useInstants = legacyDayKey == dateKey
+            prayerDayFromJson(dateKey, date, timings, isProjected = !useInstants, useInstants = useInstants)
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing prayer times: $e")
             null
         }
     }
-    
-    /**
-     * Parse time string (HH:mm) to epoch millis for today
-     */
-    private fun parseTimeToEpoch(timeStr: String): Long {
-        return try {
-            val parts = timeStr.split(":")
-            if (parts.size < 2) return 0
-            
-            val cal = Calendar.getInstance()
-            cal.set(Calendar.HOUR_OF_DAY, parts[0].toInt())
-            cal.set(Calendar.MINUTE, parts[1].toInt())
-            cal.set(Calendar.SECOND, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-            
-            cal.timeInMillis
-        } catch (e: Exception) {
-            Log.e(TAG, "Error parsing time $timeStr: $e")
-            0
-        }
-    }
-    
-    /**
-     * Parse time string (HH:mm) to epoch millis for tomorrow
-     */
-    private fun parseTimeToTomorrowEpoch(timeStr: String): Long {
-        return try {
-            val parts = timeStr.split(":")
-            if (parts.size < 2) return 0
-            
-            val cal = Calendar.getInstance()
-            cal.add(Calendar.DAY_OF_MONTH, 1) // Tomorrow
-            cal.set(Calendar.HOUR_OF_DAY, parts[0].toInt())
-            cal.set(Calendar.MINUTE, parts[1].toInt())
-            cal.set(Calendar.SECOND, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-            
-            cal.timeInMillis
-        } catch (e: Exception) {
-            Log.e(TAG, "Error parsing tomorrow time $timeStr: $e")
-            0
-        }
-    }
-    
-    /**
-     * Schedule tomorrow's Fajr alarm using today's cached Fajr time.
-     * This ensures Fajr fires even when phone is offline overnight.
-     */
-    fun scheduleTomorrowFajr(context: Context) {
-        Log.d(TAG, "Scheduling tomorrow's Fajr alarm...")
 
-        // Use tomorrow's exact entry from the multi-day cache when available;
-        // the legacy fallback inside getTimingsForDate projects today's time
-        val tomorrowCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, 1) }
-        val timings = getTimingsForDate(context, tomorrowCal)
-        if (timings == null) {
-            Log.w(TAG, "No cached prayer times for tomorrow's Fajr")
-            return
-        }
+    private fun prayerDayFromJson(
+        dateKey: String,
+        date: Calendar,
+        json: JSONObject,
+        isProjected: Boolean,
+        useInstants: Boolean = true
+    ): PrayerDay? {
+        val labels = Array(5) { json.optString(prayerNames[it], "").trim() }
+        if (labels.any { it.isEmpty() }) return null
 
-        val fajrTimeStr = timings["Fajr"]
-        if (fajrTimeStr.isNullOrEmpty()) {
-            Log.e(TAG, "No Fajr time in cache")
-            return
-        }
-        
-        val tomorrowFajrEpoch = parseTimeToTomorrowEpoch(fajrTimeStr)
-        if (tomorrowFajrEpoch <= System.currentTimeMillis()) {
-            Log.w(TAG, "Tomorrow's Fajr time calculation failed")
-            return
-        }
-        
-        val requestCode = TOMORROW_FAJR_REQUEST_CODE
-
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val tomorrow = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, 1) }
-        val occurrenceKey = "Fajr_${dateFormat.format(tomorrow.time)}"
-        
-        val intent = Intent(context, AdhanAlarmReceiver::class.java).apply {
-            putExtra(AdhanAlarmReceiver.EXTRA_PRAYER_ID, PRAYER_FAJR)
-            putExtra(AdhanAlarmReceiver.EXTRA_PRAYER_NAME, "Fajr")
-            putExtra(AdhanAlarmReceiver.EXTRA_PRAYER_TIME, fajrTimeStr)
-            putExtra(AdhanAlarmReceiver.EXTRA_SCHEDULED_TIME, tomorrowFajrEpoch)
-            putExtra(AdhanAlarmReceiver.EXTRA_OCCURRENCE_KEY, occurrenceKey)
-        }
-        
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarmManager.setExactAndAllowWhileIdle(
-                AlarmManager.RTC_WAKEUP,
-                tomorrowFajrEpoch,
-                pendingIntent
-            )
+        val instants = LongArray(5) { if (useInstants) json.optLong("${prayerNames[it]}Ms", -1L) else -1L }
+        val epochs = if (instants.all { it > 0 }) {
+            instants
         } else {
-            alarmManager.setExact(
-                AlarmManager.RTC_WAKEUP,
-                tomorrowFajrEpoch,
-                pendingIntent
-            )
+            // Wall-clock fallback: place each time on [date], rolling a time
+            // forward a day when it doesn't come after the previous prayer
+            // (Isha after midnight).
+            val out = LongArray(5)
+            var prev = Long.MIN_VALUE
+            for (i in 0..4) {
+                var e = wallClockEpoch(date, labels[i]) ?: return null
+                if (e <= prev) e += 24 * 60 * 60 * 1000L
+                out[i] = e
+                prev = e
+            }
+            out
         }
-        
-        // Remember which day this fallback targets so it can be cancelled when
-        // a real Fajr alarm for the same day is scheduled (prevents double Adhan)
-        context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_FALLBACK_FAJR_DATE, dateFormat.format(tomorrow.time))
-            .apply()
+        val sunrise = if (useInstants) json.optLong("SunriseMs", -1L).takeIf { it > 0 } else null
+        val nextFajr = if (useInstants) json.optLong("NextFajrMs", -1L).takeIf { it > 0 } else null
+        return PrayerDay(dateKey, epochs, labels, sunrise ?: json.optString("Sunrise", "").let { wallClockEpoch(date, it) }, nextFajr, isProjected)
+    }
 
-        Log.d(TAG, "Scheduled tomorrow's Fajr for ${Date(tomorrowFajrEpoch)} (key: $occurrenceKey)")
+    /** "HH:mm" on the calendar date of [date] (device timezone), or null. */
+    fun wallClockEpoch(date: Calendar, timeStr: String): Long? {
+        return try {
+            val parts = timeStr.trim().split(":")
+            if (parts.size < 2) return null
+            val h = parts[0].trim().toInt()
+            val m = parts[1].trim().split(" ")[0].toInt()
+            if (h !in 0..23 || m !in 0..59) return null
+            (date.clone() as Calendar).apply {
+                set(Calendar.HOUR_OF_DAY, h)
+                set(Calendar.MINUTE, m)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        } catch (e: Exception) {
+            null
+        }
     }
 }

@@ -1,11 +1,13 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
-import 'package:lat_lng_to_timezone/lat_lng_to_timezone.dart' as tzmap;
+import 'prayer_schedule.dart';
+import 'prayer_times_api_service.dart';
 
 /// Service to manage the persistent live prayer notification
 class NotificationService {
@@ -34,7 +36,7 @@ class NotificationService {
 
     // Android initialization
     const androidSettings = AndroidInitializationSettings(
-      '@mipmap/ic_launcher',
+      'ic_stat_adhan', // monochrome status-bar icon (adaptive launcher icons render as a blob)
     );
 
     // iOS initialization (optional for future)
@@ -71,7 +73,7 @@ class NotificationService {
     debugPrint('[NotificationService] Initializing plugin only...');
 
     const androidSettings = AndroidInitializationSettings(
-      '@mipmap/ic_launcher',
+      'ic_stat_adhan', // monochrome status-bar icon (adaptive launcher icons render as a blob)
     );
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: false,
@@ -262,7 +264,40 @@ class NotificationService {
     debugPrint('[NotificationService] Notification cancelled');
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Surah Al-Kahf Friday reminder â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  /// zonedSchedule that never fails because exact alarms are not permitted
+  /// (Android 12+ "Alarms & reminders" off, or Android 14+ default-denied):
+  /// tries an exact alarm first, then falls back to an inexact one so the
+  /// reminder still arrives (possibly a few minutes late) instead of never.
+  Future<void> _zonedScheduleSafe(
+    int id,
+    String? title,
+    String? body,
+    tz.TZDateTime when,
+    NotificationDetails details, {
+    DateTimeComponents? matchDateTimeComponents,
+  }) async {
+    try {
+      await _notifications.zonedSchedule(
+        id, title, body, when, details,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+        matchDateTimeComponents: matchDateTimeComponents,
+      );
+    } on PlatformException catch (e) {
+      debugPrint('[NotificationService] Exact alarm refused (${e.code}), '
+          'scheduling inexact');
+      await _notifications.zonedSchedule(
+        id, title, body, when, details,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+        matchDateTimeComponents: matchDateTimeComponents,
+      );
+    }
+  }
+
+  // ───────────────────── Surah Al-Kahf Friday reminder ─────────────────────
 
   static const int kahfNotificationId = 3001;
   static const String _kahfChannelId = 'jumuah_reminders';
@@ -283,14 +318,7 @@ class NotificationService {
       }
 
       // Resolve local timezone from cached location (offline)
-      tz.Location location = tz.UTC;
-      final lat = prefs.getDouble('cached_lat');
-      final lng = prefs.getDouble('cached_lng');
-      if (lat != null && lng != null) {
-        try {
-          location = tz.getLocation(tzmap.latLngToTimezoneString(lat, lng));
-        } catch (_) {}
-      }
+      final location = _localLocation(prefs);
 
       // Next Friday 09:00 local; repeats weekly via dayOfWeekAndTime
       final now = tz.TZDateTime.now(location);
@@ -304,15 +332,15 @@ class NotificationService {
       final String body;
       switch (lang) {
         case 'ar':
-          title = 'Ø¬Ù…Ø¹Ø© Ù…Ø¨Ø§Ø±ÙƒØ© ðŸŒ¿';
-          body = 'Ù„Ø§ ØªÙ†Ø³ÙŽ Ù‚Ø±Ø§Ø¡Ø© Ø³ÙˆØ±Ø© Ø§Ù„ÙƒÙ‡Ù Ø§Ù„ÙŠÙˆÙ…';
+          title = 'جمعة مباركة 🌿';
+          body = 'لا تنسَ قراءة سورة الكهف اليوم';
           break;
         case 'fr':
-          title = 'Joumou\'a moubaraka ðŸŒ¿';
+          title = 'Joumou\'a moubaraka 🌿';
           body = 'N\'oubliez pas de lire la sourate Al-Kahf aujourd\'hui';
           break;
         default:
-          title = 'Blessed Friday ðŸŒ¿';
+          title = 'Blessed Friday 🌿';
           body = 'Don\'t forget to read Surah Al-Kahf today';
       }
 
@@ -324,15 +352,12 @@ class NotificationService {
         priority: Priority.high,
       );
 
-      await _notifications.zonedSchedule(
+      await _zonedScheduleSafe(
         kahfNotificationId,
         title,
         body,
         next,
         const NotificationDetails(android: androidDetails),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
       );
       debugPrint('[NotificationService] Kahf reminder scheduled for $next');
@@ -341,7 +366,7 @@ class NotificationService {
     }
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Prayer journal reminders & summaries â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ───────────────────── Prayer journal reminders & summaries ──────────────
 
   static const int _prayedReminderBaseId = 4100; // +0..4 today, +10..14 tmrw
   static const int _weeklySummaryId = 4201;
@@ -350,7 +375,7 @@ class NotificationService {
   static const String _journalChannelId = 'journal_reminders';
 
   static const _apiNames = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
-  static const _namesAr = ['Ø§Ù„ÙØ¬Ø±', 'Ø§Ù„Ø¸Ù‡Ø±', 'Ø§Ù„Ø¹ØµØ±', 'Ø§Ù„Ù…ØºØ±Ø¨', 'Ø§Ù„Ø¹Ø´Ø§Ø¡'];
+  static const _namesAr = ['الفجر', 'الظهر', 'العصر', 'المغرب', 'العشاء'];
   static const _namesEn = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
 
   AndroidNotificationDetails get _journalDetails =>
@@ -366,9 +391,9 @@ class NotificationService {
     final lat = prefs.getDouble('cached_lat');
     final lng = prefs.getDouble('cached_lng');
     if (lat != null && lng != null) {
-      try {
-        return tz.getLocation(tzmap.latLngToTimezoneString(lat, lng));
-      } catch (_) {}
+      final loc = PrayerTimesApiService.locationFor(
+          PrayerTimesApiService.timezoneNameFor(lat, lng));
+      if (loc != null) return loc;
     }
     return tz.UTC;
   }
@@ -410,12 +435,23 @@ class NotificationService {
       final raw = prefs.getString('cached_prayer_times_by_date');
       if (raw != null) {
         final byDate = jsonDecode(raw) as Map<String, dynamic>;
+        // The cache is keyed by the DEVICE's calendar date (same as the
+        // provider that writes it).
+        final deviceNow = DateTime.now();
         for (int dayOffset = 0; dayOffset < 2; dayOffset++) {
-          final day = now.add(Duration(days: dayOffset));
+          final day = DateTime(
+              deviceNow.year, deviceNow.month, deviceNow.day + dayOffset);
           final dateKey =
               '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
           final timings = byDate[dateKey];
           if (timings is! Map) continue;
+          PrayerSchedule? schedule;
+          try {
+            schedule = PrayerSchedule.fromTimings(
+              AlAdhanTimings.fromJson(Map<String, dynamic>.from(timings)),
+              baseDate: DateTime(day.year, day.month, day.day),
+            );
+          } catch (_) {}
 
           // Skip prayers already marked today
           Map<String, dynamic> log = {};
@@ -431,17 +467,12 @@ class NotificationService {
           for (int i = 0; i < _apiNames.length; i++) {
             final prayerKey = _apiNames[i].toLowerCase();
             if (log.containsKey(prayerKey)) continue;
-            final timeStr = timings[_apiNames[i]];
-            if (timeStr is! String) continue;
-            final parts = timeStr.split(':');
-            if (parts.length < 2) continue;
-            final h = int.tryParse(parts[0]);
-            final m = int.tryParse(parts[1].split(' ')[0]);
-            if (h == null || m == null) continue;
-
-            final fireAt = tz.TZDateTime(
-              location, day.year, day.month, day.day, h, m,
-            ).add(const Duration(minutes: 25));
+            if (schedule == null) break;
+            // Absolute instant (DST-safe, Isha-after-midnight-safe)
+            final fireAt = tz.TZDateTime.from(
+              schedule.times[i].add(const Duration(minutes: 25)),
+              location,
+            );
             if (!fireAt.isAfter(now)) continue;
 
             final name = lang == 'ar' ? _namesAr[i] : _namesEn[i];
@@ -449,27 +480,24 @@ class NotificationService {
             final String body;
             switch (lang) {
               case 'ar':
-                title = 'Ù‡Ù„ ØµÙ„ÙŠØª $nameØŸ ðŸŒ±';
-                body = 'Ø§Ø¶ØºØ· Ù„ØªØ³Ø¬ÙŠÙ„Ù‡Ø§ ÙÙŠ Ø³Ø¬Ù„ Ø§Ù„ØµÙ„Ø§Ø©';
+                title = 'هل صليت $name؟ 🌱';
+                body = 'اضغط لتسجيلها في سجل الصلاة';
                 break;
               case 'fr':
-                title = 'Avez-vous priÃ© $name ? ðŸŒ±';
+                title = 'Avez-vous prié $name ? 🌱';
                 body = 'Touchez pour la noter dans votre journal';
                 break;
               default:
-                title = 'Did you pray $name? ðŸŒ±';
+                title = 'Did you pray $name? 🌱';
                 body = 'Tap to check it off in your journal';
             }
 
-            await _notifications.zonedSchedule(
+            await _zonedScheduleSafe(
               _prayedReminderBaseId + dayOffset * 10 + i,
               title,
               body,
               fireAt,
               NotificationDetails(android: _journalDetails),
-              androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-              uiLocalNotificationDateInterpretation:
-                  UILocalNotificationDateInterpretation.absoluteTime,
             );
           }
         }
@@ -480,15 +508,15 @@ class NotificationService {
       final String sumBody;
       switch (lang) {
         case 'ar':
-          sumTitle = 'Ù…Ù„Ø®Øµ ØµÙ„Ø§ØªÙƒ ðŸŒ±';
-          sumBody = 'Ø§ÙØªØ­ Ø³Ø¬Ù„ Ø§Ù„ØµÙ„Ø§Ø© Ù„ØªØ±Ù‰ Ø¥Ø­ØµØ§Ø¡Ø§ØªÙƒ';
+          sumTitle = 'ملخص صلاتك 🌱';
+          sumBody = 'افتح سجل الصلاة لترى إحصاءاتك';
           break;
         case 'fr':
-          sumTitle = 'Votre bilan de priÃ¨re ðŸŒ±';
+          sumTitle = 'Votre bilan de prière 🌱';
           sumBody = 'Ouvrez le journal pour voir vos statistiques';
           break;
         default:
-          sumTitle = 'Your prayer summary ðŸŒ±';
+          sumTitle = 'Your prayer summary 🌱';
           sumBody = 'Open your journal to see your stats';
       }
 
@@ -501,33 +529,24 @@ class NotificationService {
       }
 
       // Weekly: Sunday evening
-      await _notifications.zonedSchedule(
+      await _zonedScheduleSafe(
         _weeklySummaryId, sumTitle, sumBody,
         nextAt((d) => d.weekday == DateTime.sunday, 20),
         NotificationDetails(android: _journalDetails),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
       );
       // Monthly: 1st at 09:00
-      await _notifications.zonedSchedule(
+      await _zonedScheduleSafe(
         _monthlySummaryId, sumTitle, sumBody,
         nextAt((d) => d.day == 1, 9),
         NotificationDetails(android: _journalDetails),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.dayOfMonthAndTime,
       );
       // Yearly: Jan 1 at 09:30
-      await _notifications.zonedSchedule(
+      await _zonedScheduleSafe(
         _yearlySummaryId, sumTitle, sumBody,
         nextAt((d) => d.day == 1 && d.month == 1, 9),
         NotificationDetails(android: _journalDetails),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.dateAndTime,
       );
 

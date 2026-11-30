@@ -28,6 +28,7 @@ import '../../core/theme/app_motion.dart';
 import '../../data/services/adhan_selection_service.dart';
 import '../../services/update_service.dart';
 import 'package:provider/provider.dart';
+import '../../data/services/prayer_schedule.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Prayer times screen with AlAdhan API + GPS integration
@@ -110,19 +111,9 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
 
   /// Whether this prayer's time has already passed today.
   bool _isPrayerPassed(int index) {
-    final response = _provider.response;
-    if (response == null) return false;
-    final parts = _getTimeByIndex(response.timings, index).split(':');
-    if (parts.length < 2) return false;
-    final now = DateTime.now();
-    final time = DateTime(
-      now.year,
-      now.month,
-      now.day,
-      int.tryParse(parts[0]) ?? 0,
-      int.tryParse(parts[1].split(' ')[0]) ?? 0,
-    );
-    return now.isAfter(time);
+    final schedule = _provider.schedule;
+    if (schedule == null) return false;
+    return schedule.hasPassed(index, DateTime.now());
   }
 
   Future<void> _loadAlertModes() async {
@@ -443,7 +434,9 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              _provider.errorMessage ?? 'Please check your internet connection',
+              // errorMessage is a localization key (unknown keys fall back
+              // to the raw text)
+              t(context, _provider.errorMessage ?? 'calculationFailed'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppTheme.currentTextSecondary.withValues(alpha: 0.7),
@@ -467,7 +460,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
                   borderRadius: BorderRadius.circular(16),
                 ),
               ),
-              child: Text('Retry'),
+              child: Text(t(context, 'retry')),
             ),
           ],
         ),
@@ -1265,19 +1258,11 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
     final response = _provider.response;
     if (response == null) return null;
 
+    final schedule = _provider.schedule;
+    if (schedule == null) return null;
     final now = DateTime.now();
-    DateTime? parse(String s) {
-      final parts = s.split(':');
-      if (parts.length < 2) return null;
-      final h = int.tryParse(parts[0]);
-      final m = int.tryParse(parts[1].split(' ')[0]);
-      if (h == null || m == null) return null;
-      return DateTime(now.year, now.month, now.day, h, m);
-    }
-
-    final fajr = parse(response.timings.fajr);
-    final maghrib = parse(response.timings.maghrib);
-    if (fajr == null || maghrib == null) return null;
+    final fajr = schedule.times[PrayerSchedule.fajr];
+    final maghrib = schedule.times[PrayerSchedule.maghrib];
 
     final String label;
     final Duration remaining;
@@ -1289,7 +1274,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
       remaining = maghrib.difference(now);
     } else {
       label = t(context, 'suhoorEndsIn');
-      remaining = fajr.add(const Duration(days: 1)).difference(now);
+      remaining = schedule.nextFajr.difference(now);
     }
 
     final parts = formatCountdownParts(remaining, sign: '');
@@ -1299,35 +1284,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
   /// Fraction (0..1) of the interval between the previous prayer and the
   /// next one that has already elapsed, or null without data.
   double? _nextPrayerIntervalProgress() {
-    final response = _provider.response;
-    if (response == null) return null;
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-
-    final times = <DateTime>[];
-    for (int i = 0; i < 5; i++) {
-      final parts = _getTimeByIndex(response.timings, i).split(':');
-      if (parts.length < 2) return null;
-      final h = int.tryParse(parts[0]) ?? 0;
-      final m = int.tryParse(parts[1].split(' ')[0]) ?? 0;
-      times.add(DateTime(today.year, today.month, today.day, h, m));
-    }
-
-    DateTime? prev;
-    DateTime? next;
-    for (final t in times) {
-      if (now.isBefore(t)) {
-        next = t;
-        break;
-      }
-      prev = t;
-    }
-    prev ??= times[4].subtract(const Duration(days: 1));
-    next ??= times[0].add(const Duration(days: 1));
-
-    final total = next.difference(prev).inSeconds;
-    if (total <= 0) return null;
-    return (now.difference(prev).inSeconds / total).clamp(0.0, 1.0);
+    return _provider.schedule?.progress(DateTime.now());
   }
 
   /// Thin gradient bar inside the live card filling toward the next prayer.

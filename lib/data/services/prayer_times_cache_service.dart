@@ -271,14 +271,18 @@ class PrayerTimesCacheService {
     );
   }
 
-  /// Save the multi-day prayer times map: { 'yyyy-MM-dd': {'Fajr': 'HH:mm', ...} }
+  /// Save the multi-day prayer times map:
+  /// { 'yyyy-MM-dd': {'Fajr': 'HH:mm', ..., 'FajrMs': <epoch ms>, ...} }
+  ///
+  /// The `*Ms` entries are absolute instants (DST-safe, timezone-safe); the
+  /// HH:mm strings are display-only wall-clock times at the prayer location.
   ///
   /// The native side (AdhanAlarmScheduler / AdhanForegroundService /
   /// PrayerWidgetProvider) reads this under `flutter.cached_prayer_times_by_date`
   /// so alarms stay exact for weeks while fully offline. Replaces the previous
   /// map wholesale so it never grows unbounded.
   Future<void> savePrayerTimesByDate(
-    Map<String, Map<String, String>> timingsByDate,
+    Map<String, Map<String, dynamic>> timingsByDate,
   ) async {
     final prefs = await _preferences;
     await prefs.setString(_keyPrayerTimesByDate, jsonEncode(timingsByDate));
@@ -289,15 +293,17 @@ class PrayerTimesCacheService {
   }
 
   /// Load the multi-day prayer times map (null if never cached)
-  Future<Map<String, Map<String, String>>?> loadPrayerTimesByDate() async {
+  Future<Map<String, AlAdhanTimings>?> loadPrayerTimesByDate() async {
     final prefs = await _preferences;
     final json = prefs.getString(_keyPrayerTimesByDate);
     if (json == null) return null;
     try {
       final decoded = jsonDecode(json) as Map<String, dynamic>;
       return decoded.map(
-        (date, timings) =>
-            MapEntry(date, Map<String, String>.from(timings as Map)),
+        (date, timings) => MapEntry(
+          date,
+          AlAdhanTimings.fromJson(Map<String, dynamic>.from(timings as Map)),
+        ),
       );
     } catch (e) {
       debugPrint('[PrayerTimesCacheService] Error parsing multi-day cache: $e');

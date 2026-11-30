@@ -100,6 +100,33 @@
                 android:resource="@xml/prayer_widget_info" />
         </receiver>
         
+        <!-- flutter_local_notifications: its manifest does NOT declare these;
+             without them every zonedSchedule() (Surah Al-Kahf Friday reminder,
+             "Did you pray?" nudges, journal summaries) is silently dropped,
+             and scheduled ones are not restored after a reboot/update. -->
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver"
+            android:exported="false" />
+
+        <!-- Dynamic live-notification mode: shows the countdown when the
+             next prayer's display window opens -->
+        <receiver
+            android:name=".LiveWindowReceiver"
+            android:exported="false" />
+
         <!-- Midnight receiver to refresh alarms daily -->
         <receiver
             android:name=".MidnightRefreshReceiver"
@@ -112,8 +139,12 @@
             android:enabled="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
         

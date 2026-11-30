@@ -51,6 +51,8 @@ class _NotificationManagerState extends State<NotificationManager>
   void dispose() {
     NotificationManager.instance = null;
     WidgetsBinding.instance.removeObserver(this);
+    // Don't stop the native countdown here: it lives independently of the
+    // Flutter UI (the user expects it to keep running after leaving the app).
     _notificationProvider.dispose();
     super.dispose();
   }

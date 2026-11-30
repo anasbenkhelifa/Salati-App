@@ -127,6 +127,9 @@ const Map<String, Map<String, String>> _strings = {
     'aboutFeature4': 'بوصلة القبلة وتقويم هجري',
     'aboutFeatureOffline': 'يعمل 100% بدون إنترنت ومستقل',
     'skipTour': 'تخطي',
+    'calculationFailed': 'تعذّر حساب مواقيت الصلاة لهذا الموقع',
+    'somethingWentWrong': 'حدث خطأ',
+    'retry': 'إعادة المحاولة',
   },
   'en': {
     'qibla': 'Qibla',
@@ -252,6 +255,9 @@ const Map<String, Map<String, String>> _strings = {
     'aboutFeature4': 'Qibla Compass & Hijri Dates',
     'aboutFeatureOffline': '100% Offline & Private',
     'skipTour': 'Skip',
+    'calculationFailed': 'Couldn\'t calculate prayer times for this location',
+    'somethingWentWrong': 'Something went wrong',
+    'retry': 'Retry',
   },
   'fr': {
     'qibla': 'Qibla',
@@ -377,6 +383,9 @@ const Map<String, Map<String, String>> _strings = {
     'aboutFeature4': 'Boussole Qibla & Dates Hijri',
     'aboutFeatureOffline': '100% Hors Ligne & Privé',
     'skipTour': 'Passer',
+    'calculationFailed': 'Impossible de calculer les horaires pour ce lieu',
+    'somethingWentWrong': 'Une erreur s\'est produite',
+    'retry': 'Réessayer',
   },
 };
 

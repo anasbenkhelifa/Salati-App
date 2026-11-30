@@ -3,73 +3,53 @@ package com.example.adhan_app
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
-import android.os.Build
 import android.util.Log
 
 /**
- * BroadcastReceiver that handles device boot and time changes
- * Restarts the foreground service if it was previously enabled
+ * Re-arms everything after events that wipe or invalidate alarms:
+ * boot, app update, clock/timezone change, and the user granting the
+ * exact-alarm permission. Restarts the live countdown if it is enabled.
  */
 class BootReceiver : BroadcastReceiver() {
-    
+
     companion object {
         const val TAG = "BootReceiver"
         const val PREFS_NAME = "adhan_live_prefs"
         const val KEY_ENABLED = "live_notification_enabled"
-    }
-    
-    override fun onReceive(context: Context, intent: Intent?) {
-        val action = intent?.action
-        Log.d(TAG, "Received broadcast: $action")
-        
-        when (action) {
+
+        /** AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED (API 31) */
+        private const val ACTION_EXACT_ALARM_PERMISSION_CHANGED =
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
+
+        private val HANDLED_ACTIONS = setOf(
             Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIMEZONE_CHANGED,
-            "android.intent.action.TIME_SET" -> {
-                Log.d(TAG, "Rescheduling alarms after $action")
-                
-                // Reschedule Adhan alarms from cached prayer times
-                try {
-                    AdhanAlarmScheduler.rescheduleFromCache(context)
-                    
-                    // Schedule midnight refresh alarm for daily rescheduling
-                    MidnightRefreshReceiver.scheduleMidnightAlarm(context)
-                    
-                    // Schedule tomorrow's Fajr as backup
-                    AdhanAlarmScheduler.scheduleTomorrowFajr(context)
-                    
-                    Log.d(TAG, "Alarms rescheduled successfully")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to reschedule alarms: ${e.message}")
-                }
-                
-                // Check if live notification was enabled
-                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val isEnabled = prefs.getBoolean(KEY_ENABLED, false)
-                
-                if (isEnabled) {
-                    Log.d(TAG, "Live notification was enabled, restarting service")
-                    startService(context)
-                } else {
-                    Log.d(TAG, "Live notification was disabled, not starting service")
-                }
-            }
-        }
+            Intent.ACTION_TIME_CHANGED, // "android.intent.action.TIME_SET"
+            ACTION_EXACT_ALARM_PERMISSION_CHANGED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON"
+        )
     }
-    
-    private fun startService(context: Context) {
-        val serviceIntent = Intent(context, AdhanForegroundService::class.java)
-        
+
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action !in HANDLED_ACTIONS) return
+        Log.d(TAG, "Rescheduling after $action")
+
+        // Re-arm every prayer alarm (and the midnight refresh) from cache
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(serviceIntent)
-            } else {
-                context.startService(serviceIntent)
-            }
-            Log.d(TAG, "Service started successfully")
+            AdhanAlarmScheduler.rescheduleFromCache(context)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start service: ${e.message}")
+            Log.e(TAG, "Failed to reschedule alarms: ${e.message}")
         }
+
+        // The widget's countdown is relative to the clock — rebase it
+        PrayerWidgetProvider.updateAll(context)
+
+        // Restart the live countdown if it should be visible (mode/window).
+        // These broadcasts are exempt from background FGS-start limits; the
+        // service enters the foreground as specialUse (allowed at boot).
+        LiveNotification.ensureShown(context)
     }
 }

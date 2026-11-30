@@ -22,7 +22,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_OCCURRENCE_KEY = "occurrence_key"
 
         private const val NATIVE_PREFS_NAME = "adhan_live_prefs"
-        private const val KEY_LAST_FIRED_OCCURRENCE = "last_fired_occurrence"
+        private const val KEY_LAST_FIRED_OCCURRENCE = AdhanAlarmScheduler.KEY_LAST_FIRED_OCCURRENCE
     }
     
     override fun onReceive(context: Context, intent: Intent?) {
@@ -44,9 +44,9 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        // Deduplicate: the regular alarm and the tomorrow-Fajr fallback can both
-        // fire for the same occurrence (possibly ~1 minute apart). The occurrence
-        // key is date-scoped, so a repeat means this prayer was already handled.
+        // Deduplicate: an occurrence must only be handled once (e.g. an inexact
+        // alarm re-armed for the same occurrence, or a legacy fallback alarm).
+        // The occurrence key is date-scoped, so a repeat means it was handled.
         // TEST_ alarms are exempt so repeated manual tests still work.
         val nativePrefs = context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE)
         if (occurrenceKey.isNotEmpty() && !occurrenceKey.startsWith("TEST_")) {
@@ -74,15 +74,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
             AdhanAlarmScheduler.scheduleNextAlarm(context)
 
             // Rebase the home-screen widget's live countdown to the next prayer
-            try {
-                val mgr = android.appwidget.AppWidgetManager.getInstance(context)
-                val ids = mgr.getAppWidgetIds(
-                    android.content.ComponentName(context, PrayerWidgetProvider::class.java)
-                )
-                if (ids.isNotEmpty()) PrayerWidgetProvider().onUpdate(context, mgr, ids)
-            } catch (e: Exception) {
-                Log.w(TAG, "Widget refresh failed: ${e.message}")
-            }
+            PrayerWidgetProvider.updateAll(context)
 
             // Get language preference from SharedPreferences
             val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)

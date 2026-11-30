@@ -46,8 +46,8 @@ void main() {
 
       expect(loaded, isNotNull);
       expect(loaded!.length, 2);
-      expect(loaded['2026-06-15']!['Fajr'], '03:55');
-      expect(loaded['2026-06-16']!['Isha'], '20:39');
+      expect(loaded['2026-06-15']!.fajr, '03:55');
+      expect(loaded['2026-06-16']!.isha, '20:39');
     });
 
     test('multi-day cache returns null when never written', () async {

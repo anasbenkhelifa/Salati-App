@@ -1,0 +1,199 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:timezone/data/latest_all.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
+import 'package:intl/intl.dart';
+import 'package:adhan_app/data/services/prayer_times_api_service.dart';
+import 'package:adhan_app/data/services/prayer_schedule.dart';
+
+/// Regression tests for the critical calculation bugs: DST-day offsets,
+/// high-latitude Isha/Fajr collapse, polar crashes, renamed timezones, and
+/// the shared instant-based schedule.
+void main() {
+  setUpAll(() => tz_data.initializeTimeZones());
+
+  final service = PrayerTimesApiService();
+
+  Future<AlAdhanResponse> calc(
+    double lat,
+    double lng,
+    DateTime date, {
+    CalculationMethodId method = CalculationMethodId.mwl,
+  }) =>
+      service.fetchPrayerTimesByCoordinates(
+        latitude: lat,
+        longitude: lng,
+        method: method,
+        madhab: MadhabId.shafi,
+        date: date,
+      );
+
+  List<int> instants(AlAdhanTimings t) =>
+      [t.fajrMs!, t.sunriseMs!, t.dhuhrMs!, t.asrMs!, t.maghribMs!, t.ishaMs!];
+
+  void expectStrictlyOrdered(AlAdhanTimings t) {
+    final xs = instants(t);
+    for (var i = 1; i < xs.length; i++) {
+      expect(xs[i], greaterThan(xs[i - 1]),
+          reason: 'prayer $i must come after prayer ${i - 1}');
+    }
+    expect(t.nextFajrMs, greaterThan(t.ishaMs!));
+  }
+
+  group('DST-change days (labels use the offset in force at each prayer)', () {
+    const parisLat = 48.8566, parisLng = 2.3522;
+    String wall(int ms) => DateFormat('HH:mm', 'en_US').format(tz.TZDateTime.from(
+        DateTime.fromMillisecondsSinceEpoch(ms), tz.getLocation('Europe/Paris')));
+
+    test('Paris, autumn change (2026-10-25): Dhuhr in winter time', () async {
+      final r = await calc(parisLat, parisLng, DateTime(2026, 10, 25));
+      // Solar noon in Paris on 25 Oct is ≈ 12:35 CET (would be 13:35 if the
+      // pre-change CEST offset were wrongly applied to the whole day).
+      expect(r.timings.dhuhr.startsWith('12:'), isTrue, reason: r.timings.dhuhr);
+      expect(r.timings.dhuhr, wall(r.timings.dhuhrMs!));
+      expect(r.timings.maghrib, wall(r.timings.maghribMs!));
+    });
+
+    test('Paris, spring change (2026-03-29): Dhuhr in summer time', () async {
+      final r = await calc(parisLat, parisLng, DateTime(2026, 3, 29));
+      // ≈ 13:56 CEST (12:56 if the pre-change CET offset were used)
+      expect(r.timings.dhuhr.startsWith('13:'), isTrue, reason: r.timings.dhuhr);
+      expect(r.timings.fajr, wall(r.timings.fajrMs!));
+    });
+
+    test('day before and after the change are both consistent', () async {
+      for (final d in [DateTime(2026, 10, 24), DateTime(2026, 10, 26)]) {
+        final r = await calc(parisLat, parisLng, d);
+        expect(r.timings.dhuhr, wall(r.timings.dhuhrMs!));
+      }
+    });
+  });
+
+  group('high latitudes', () {
+    test('London at the summer solstice: Isha ≠ Fajr, strictly ordered',
+        () async {
+      final r = await calc(51.5074, -0.1278, DateTime(2026, 6, 21));
+      expect(r.timings.isha, isNot(r.timings.fajr));
+      expectStrictlyOrdered(r.timings);
+    });
+
+    test('Edmonton (ISNA) at the solstice stays ordered', () async {
+      final r = await calc(53.5461, -113.4938, DateTime(2026, 6, 21),
+          method: CalculationMethodId.isna);
+      expectStrictlyOrdered(r.timings);
+    });
+
+    test('Umm al-Qura (interval Isha) at high latitude does not throw',
+        () async {
+      final r = await calc(59.33, 18.07, DateTime(2026, 6, 21),
+          method: CalculationMethodId.ummAlQura);
+      expectStrictlyOrdered(r.timings);
+    });
+  });
+
+  group('polar regions (no sunrise/sunset)', () {
+    for (final date in [DateTime(2026, 6, 21), DateTime(2026, 12, 21)]) {
+      test('Tromsø on ${DateFormat('yyyy-MM-dd').format(date)} computes',
+          () async {
+        final r = await calc(69.6492, 18.9553, date);
+        expectStrictlyOrdered(r.timings);
+      });
+    }
+    test('Longyearbyen (78°N) computes', () async {
+      final r = await calc(78.2232, 15.6267, DateTime(2026, 6, 21));
+      expectStrictlyOrdered(r.timings);
+    });
+  });
+
+  group('timezone resolution', () {
+    test('Kyiv (renamed zone "Europe/Kiev") computes', () async {
+      final r = await calc(50.4501, 30.5234, DateTime(2026, 6, 21));
+      expectStrictlyOrdered(r.timings);
+      // Solar noon ≈ 10:00 UTC → 13:00 EEST (UTC+3)
+      expect(r.timings.dhuhr.startsWith('13:'), isTrue, reason: r.timings.dhuhr);
+      expect(r.meta.timezone, anyOf('Europe/Kiev', 'Europe/Kyiv'));
+    });
+
+    test('every looked-up zone from a world grid resolves', () {
+      final unresolved = <String>{};
+      for (var lat = -60.0; lat <= 75; lat += 7.5) {
+        for (var lng = -175.0; lng <= 180; lng += 7.5) {
+          final name = PrayerTimesApiService.timezoneNameFor(lat, lng);
+          if (PrayerTimesApiService.locationFor(name) == null) {
+            unresolved.add(name);
+          }
+        }
+      }
+      expect(unresolved, isEmpty);
+    });
+  });
+
+  group('PrayerSchedule', () {
+    test('uses instants: after Isha the next prayer is tomorrow\'s Fajr',
+        () async {
+      final r = await calc(21.4225, 39.8262, DateTime(2026, 6, 15));
+      final s = PrayerSchedule.fromTimings(r.timings)!;
+      final afterIsha = s.times[4].add(const Duration(minutes: 5));
+      final next = s.next(afterIsha);
+      expect(next.index, PrayerSchedule.fajr);
+      expect(next.time.millisecondsSinceEpoch, r.timings.nextFajrMs);
+      expect(s.previous(afterIsha).index, PrayerSchedule.isha);
+    });
+
+    test('Isha after midnight is still "next" late in the evening', () async {
+      final r = await calc(51.5074, -0.1278, DateTime(2026, 6, 21));
+      final s = PrayerSchedule.fromTimings(r.timings)!;
+      final afterMaghrib = s.times[3].add(const Duration(minutes: 10));
+      expect(s.next(afterMaghrib).index, PrayerSchedule.isha);
+    });
+
+    test('legacy HH:mm caches roll an after-midnight Isha to the next day', () {
+      final t = AlAdhanTimings(
+        fajr: '02:40', sunrise: '04:43', dhuhr: '13:03', asr: '17:25',
+        maghrib: '21:22', isha: '00:35', imsak: '', midnight: '',
+      );
+      final s = PrayerSchedule.fromTimings(t, baseDate: DateTime(2026, 6, 21))!;
+      expect(s.times[4].isAfter(s.times[3]), isTrue);
+      expect(s.times[4].day, 22);
+      expect(s.next(DateTime(2026, 6, 21, 23)).index, PrayerSchedule.isha);
+    });
+
+    test('stale schedule still yields a future next prayer', () {
+      final t = AlAdhanTimings(
+        fajr: '05:00', sunrise: '06:30', dhuhr: '12:30', asr: '16:00',
+        maghrib: '19:00', isha: '20:30', imsak: '', midnight: '',
+      );
+      final s = PrayerSchedule.fromTimings(t, baseDate: DateTime(2026, 6, 1))!;
+      final now = DateTime(2026, 6, 4, 13);
+      final next = s.next(now);
+      expect(next.time.isAfter(now), isTrue);
+      expect(next.index, PrayerSchedule.asr);
+    });
+
+    test('rejects corrupt timings', () {
+      final t = AlAdhanTimings(
+        fajr: 'xx', sunrise: '', dhuhr: '', asr: '', maghrib: '', isha: '',
+        imsak: '', midnight: '',
+      );
+      expect(PrayerSchedule.fromTimings(t), isNull);
+    });
+  });
+
+  test('instants survive the JSON roundtrip used by the native cache', () async {
+    final r = await calc(36.75, 3.06, DateTime(2026, 6, 21));
+    final back = AlAdhanTimings.fromJson(r.timings.toJsonMap());
+    expect(back.fajrMs, r.timings.fajrMs);
+    expect(back.ishaMs, r.timings.ishaMs);
+    expect(back.nextFajrMs, r.timings.nextFajrMs);
+    expect(back.hasInstants, isTrue);
+  });
+
+  test('notification strings are real UTF-8 (no mojibake)', () {
+    final src =
+        File('lib/data/services/notification_service.dart').readAsStringSync();
+    expect(RegExp(r'Ø[\u0080-ÿ]|Ù[\u0080-ÿ]|Ã[\u0080-¿]|ðŸ')
+        .hasMatch(src), isFalse);
+    expect(src.contains('جمعة مباركة'), isTrue);
+  });
+}

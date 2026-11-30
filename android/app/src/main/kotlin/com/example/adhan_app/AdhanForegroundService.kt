@@ -61,6 +61,8 @@ class AdhanForegroundService : Service() {
         const val GRACE_WINDOW_MINUTES = 30
         // Warning: last 20 minutes before prayer
         const val WARNING_MINUTES = 20
+        // State-change check interval for the live notification
+        const val TICK_MS = 15_000L
         
         @Volatile
         private var instance: AdhanForegroundService? = null
@@ -120,12 +122,25 @@ class AdhanForegroundService : Service() {
         "Ramadan", "Shawwal", "Dhu al-Qi'dah", "Dhu al-Hijjah"
     )
     
+    /**
+     * The countdown itself is drawn by the system (notification chronometer),
+     * so the notification is only re-posted when its state changes (next
+     * prayer, grace window, language, city, Hijri day). This check runs every
+     * [TICK_MS] of awake time: cheap, and catches up quickly after deep sleep.
+     */
+    private var lastPostedStateKey: String? = null
     private val tickerRunnable = object : Runnable {
         override fun run() {
             if (!isAdhanPlaying) {
-                updateNotificationFromCache()
+                if (!LiveNotification.shouldShow(this@AdhanForegroundService)) {
+                    // Dynamic mode outside its window, or turned off: hide
+                    // and arm the alarm for the next window.
+                    hideLiveNotification()
+                    return
+                }
+                updateNotificationFromCache(force = false)
             }
-            handler.postDelayed(this, 1000) // Update every second
+            handler.postDelayed(this, TICK_MS)
         }
     }
     
@@ -137,11 +152,9 @@ class AdhanForegroundService : Service() {
         createNotificationChannel()
         createAdhanPlayingChannel()
         
-        // Schedule midnight refresh alarm for daily prayer time rescheduling
-        MidnightRefreshReceiver.scheduleMidnightAlarm(this)
-        
-        // Schedule tomorrow's Fajr as fallback for overnight reliability
-        AdhanAlarmScheduler.scheduleTomorrowFajr(this)
+        // Keep every prayer alarm (and the midnight refresh) armed. Idempotent
+        // and never throws (exact-alarm permission is handled inside).
+        AdhanAlarmScheduler.scheduleUpcoming(this)
     }
     
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -164,7 +177,10 @@ class AdhanForegroundService : Service() {
                 // When an adhan is already playing we're foregrounded with the
                 // "playing" notification - don't replace it with the countdown.
                 if (!isAdhanPlaying) {
-                    startForegroundWithCachedData()
+                    if (!startForegroundWithCachedData()) {
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
                 }
 
                 val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: ""
@@ -181,19 +197,71 @@ class AdhanForegroundService : Service() {
                 } else if (!isAdhanPlaying) {
                     // Playback was skipped (muted/duplicate/error) and the user
                     // doesn't want the live notification - don't linger
-                    stopForeground(true)
+                    stopForegroundCompat()
                     stopSelf()
                     return START_NOT_STICKY
                 }
             }
             else -> {
-                // Start or restart service - load from cache immediately
-                startForegroundWithCachedData()
+                // Plain (re)start: app launch, boot, midnight, sticky restart.
+                if (isAdhanPlaying) {
+                    // Keep the "Adhan playing" notification (with its Stop
+                    // action) in the foreground — swapping in the countdown
+                    // here used to remove the Stop button mid-adhan.
+                    updateToPlayingNotification()
+                    return START_STICKY
+                }
+                if (!isLiveNotificationEnabled()) {
+                    // Turned off, or dynamic mode outside its window: a sticky
+                    // restart, midnight refresh or stale start must not show
+                    // it. startForegroundService() still requires a
+                    // startForeground() call before stopping.
+                    startForegroundWithCachedData()
+                    hideLiveNotification()
+                    return START_NOT_STICKY
+                }
+                if (!startForegroundWithCachedData()) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 startTicker()
             }
         }
         
         return START_STICKY
+    }
+
+    /**
+     * startForeground() with an explicit service type. Android 14+ requires
+     * one, and on Android 15+ a service started from BOOT_COMPLETED may NOT
+     * use mediaPlayback — the two-argument form used the manifest's combined
+     * "specialUse|mediaPlayback" types and crashed at boot. The countdown is
+     * specialUse; mediaPlayback is used only while the adhan audio plays.
+     * Returns false if the system refused (e.g. background-start restrictions).
+     */
+    private fun startForegroundTyped(id: Int, notification: Notification, mediaPlayback: Boolean): Boolean {
+        return try {
+            when {
+                Build.VERSION.SDK_INT >= 34 -> startForeground(
+                    id, notification,
+                    if (mediaPlayback) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    else android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mediaPlayback -> startForeground(
+                    id, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+                else -> startForeground(id, notification)
+            }
+            true
+        } catch (e: Exception) {
+            // ForegroundServiceStartNotAllowedException / InvalidForegroundServiceTypeException
+            Log.e(TAG, "startForeground refused: ${e.javaClass.simpleName}: ${e.message}")
+            false
+        }
+    }
+
+    private fun stopForegroundCompat() {
+        stopForeground(Service.STOP_FOREGROUND_REMOVE)
     }
     
     override fun onBind(intent: Intent?): IBinder? = null
@@ -207,12 +275,20 @@ class AdhanForegroundService : Service() {
     }
 
     /**
-     * Whether the user has the persistent live countdown notification enabled
-     * (same flag BootReceiver/MainActivity use)
+     * Whether the live countdown should be visible now (mode Off / Always /
+     * Dynamic window — see [LiveNotification]).
      */
-    private fun isLiveNotificationEnabled(): Boolean {
-        return getSharedPreferences("adhan_live_prefs", Context.MODE_PRIVATE)
-            .getBoolean("live_notification_enabled", false)
+    private fun isLiveNotificationEnabled(): Boolean = LiveNotification.shouldShow(this)
+
+    /** Leave the foreground, remove the countdown and stop (dynamic/off). */
+    private fun hideLiveNotification() {
+        Log.d(TAG, "Hiding live notification (mode/window)")
+        stopTicker()
+        stopForegroundCompat()
+        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        lastPostedStateKey = null
+        LiveNotification.scheduleWindowAlarm(this)
+        stopSelf()
     }
     
     private fun startTicker() {
@@ -227,6 +303,7 @@ class AdhanForegroundService : Service() {
     
     private fun stopTicker() {
         tickerRunning = false
+        lastPostedStateKey = null
         handler.removeCallbacks(tickerRunnable)
         Log.d(TAG, "Ticker stopped")
     }
@@ -425,11 +502,16 @@ class AdhanForegroundService : Service() {
             if (isLiveNotificationEnabled()) {
                 try {
                     // Revert to normal countdown notification using startForeground
-                    val content = computeNotificationContent()
-                    val (title, body) = content
-                    val notification = buildNotification(title, body)
-                    startForeground(NOTIFICATION_ID, notification)
-                    Log.d(TAG, "Reverted to countdown notification")
+                    val content = computeLiveContent()
+                    val notification = buildNotification(content)
+                    if (startForegroundTyped(NOTIFICATION_ID, notification, mediaPlayback = false)) {
+                        lastPostedStateKey = content.stateKey
+                        startTicker()
+                        Log.d(TAG, "Reverted to countdown notification")
+                    } else {
+                        stopTicker()
+                        stopSelf()
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "Error reverting notification: ${e.message}")
                 }
@@ -438,7 +520,7 @@ class AdhanForegroundService : Service() {
                 // countdown behind after the Adhan finishes
                 Log.d(TAG, "Live notification disabled - stopping service after Adhan")
                 stopTicker()
-                stopForeground(true)
+                stopForegroundCompat()
                 manager.cancel(NOTIFICATION_ID)
                 stopSelf()
             }
@@ -819,24 +901,33 @@ class AdhanForegroundService : Service() {
             .build()
         
         // Use startForeground to make this an ongoing foreground notification
-        startForeground(NOTIFICATION_ID_PLAYING, notification)
-        Log.d(TAG, "Enhanced playing notification started: $title | $body")
+        if (startForegroundTyped(NOTIFICATION_ID_PLAYING, notification, mediaPlayback = true)) {
+            Log.d(TAG, "Enhanced playing notification started: $title | $body")
+        } else {
+            // Not allowed to hold a mediaPlayback foreground service here;
+            // still show the notification so the user can stop the adhan.
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID_PLAYING, notification)
+        }
     }
-    
-    private fun startForegroundWithCachedData() {
-        val (title, body) = computeNotificationContent()
-        val notification = buildNotification(title, body)
-        startForeground(NOTIFICATION_ID, notification)
-        Log.d(TAG, "Started foreground: $title | $body")
+
+    /** Enter the foreground with the countdown notification. */
+    private fun startForegroundWithCachedData(): Boolean {
+        val content = computeLiveContent()
+        val notification = buildNotification(content)
+        val ok = startForegroundTyped(NOTIFICATION_ID, notification, mediaPlayback = false)
+        if (ok) lastPostedStateKey = content.stateKey
+        Log.d(TAG, "Started foreground ($ok): ${content.title} | ${content.body}")
+        return ok
     }
-    
-    private fun updateNotificationFromCache() {
-        val (title, body) = computeNotificationContent()
-        val notification = buildNotification(title, body)
+
+    private fun updateNotificationFromCache(force: Boolean = true) {
+        val content = computeLiveContent()
+        if (!force && content.stateKey == lastPostedStateKey) return
         val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, notification)
+        manager.notify(NOTIFICATION_ID, buildNotification(content))
+        lastPostedStateKey = content.stateKey
     }
-    
+
     /**
      * Public method for backward compatibility with MainActivity
      * Still uses native cache computation - ignores parameters
@@ -852,50 +943,64 @@ class AdhanForegroundService : Service() {
      */
     fun refreshPrayerNotification() {
         Log.d(TAG, "refreshPrayerNotification called - re-reading cache")
+        if (isAdhanPlaying) return
+        if (!isLiveNotificationEnabled()) {
+            hideLiveNotification()
+            return
+        }
         updateNotificationFromCache()
+        startTicker()
     }
     
+    /** What the live notification shows; [stateKey] changes only when it must be re-posted. */
+    data class LiveContent(
+        val title: String,
+        val body: String,
+        /** Chronometer reference instant, or null for no timer. */
+        val whenMillis: Long?,
+        val countDown: Boolean,
+        val stateKey: String
+    )
+
     /**
-     * Compute notification content from SharedPreferences cache
-     * Returns Pair(title, body)
+     * Compute notification content from the SharedPreferences cache. The
+     * ticking countdown is a system chronometer anchored at [LiveContent.whenMillis].
      */
-    private fun computeNotificationContent(): Pair<String, String> {
-        val isArabic = prefs.getString("flutter.app_language", "ar") == "ar"
+    private fun computeLiveContent(): LiveContent {
+        val lang = prefs.getString("flutter.app_language", "ar") ?: "ar"
+        val isArabic = lang == "ar"
         val cityAr = prefs.getString("flutter.cached_city_ar", "") ?: ""
         val cityEn = prefs.getString("flutter.cached_city_en", "") ?: ""
 
-        // Today's timings: exact per-date entry from the multi-day cache,
-        // legacy single-day projection as fallback
-        val timings = AdhanAlarmScheduler.getTimingsForDate(this, Calendar.getInstance())
+        val now = System.currentTimeMillis()
+        val occurrences = AdhanAlarmScheduler.nextOccurrences(this, now)
 
-        if (timings == null) {
-            // No cache - show setup message
-            return if (isArabic) {
-                Pair("افتح التطبيق لإكمال الإعداد", "لم يتم تحديد الموقع وأوقات الصلاة")
-            } else {
-                Pair("Open the app to finish setup", "Location & prayer times not cached yet")
+        if (occurrences.all { it == null }) {
+            val (t, b) = when (lang) {
+                "ar" -> "افتح التطبيق لإكمال الإعداد" to "لم يتم تحديد الموقع وأوقات الصلاة"
+                "fr" -> "Ouvrez l'application pour terminer la configuration" to "Lieu et horaires pas encore enregistrés"
+                else -> "Open the app to finish setup" to "Location & prayer times not cached yet"
             }
+            return LiveContent(t, b, null, false, "setup|$lang")
         }
 
-        // Build title: city + hijri date
+        // Title: city + hijri date
         val city = if (isArabic) cityAr.ifEmpty { cityEn } else cityEn.ifEmpty { cityAr }
         val hijriDate = getHijriDateString(isArabic)
         val title = if (city.isNotEmpty()) "$city • $hijriDate" else hijriDate
 
-        // Compute prayer status (tomorrow's entry feeds the post-Isha rollover)
-        val tomorrowCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, 1) }
-        val tomorrowTimings = AdhanAlarmScheduler.getTimingsForDate(this, tomorrowCal)
-        val now = Calendar.getInstance()
-        val prayerStatus = computePrayerStatus(timings, now, isArabic, tomorrowTimings)
-        
-        Log.d(TAG, "TICK: nextPrayer=${prayerStatus.prayerName}, remaining=${prayerStatus.countdown}, grace=${prayerStatus.isGrace}")
-        
-        // Build body: prayer name + time + countdown
-        val body = "${prayerStatus.prayerName} ${prayerStatus.prayerTime} | ${prayerStatus.countdown}"
-        
-        return Pair(title, body)
+        val status = computePrayerStatus(now, lang, occurrences)
+        // Body: prayer name + time (the countdown is the chronometer)
+        val body = "${status.prayerName} ${status.prayerTime}"
+        return LiveContent(
+            title = title,
+            body = body,
+            whenMillis = status.anchorMillis,
+            countDown = !status.isGrace,
+            stateKey = "$title|$body|${status.anchorMillis}|${status.isGrace}"
+        )
     }
-    
+
     /**
      * Get Hijri date string for TODAY by reading Flutter's per-date JSON cache.
      *
@@ -969,110 +1074,74 @@ class AdhanForegroundService : Service() {
     }
     
     /**
-     * Compute prayer status: name, time, countdown, color indicator
+     * Compute prayer status: name, time, countdown, color indicator.
+     * Works on absolute instants, so Isha after midnight, DST days and a
+     * device timezone different from the location's are all handled.
      */
     private fun computePrayerStatus(
-        timings: Map<String, String>,
-        now: Calendar,
-        isArabic: Boolean,
-        tomorrowTimings: Map<String, String>? = null
+        now: Long,
+        lang: String,
+        occurrences: Array<Pair<AdhanAlarmScheduler.PrayerDay, Long>?>
     ): PrayerStatus {
-        val prayerKeys = arrayOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
-        val prayerNames = if (isArabic) prayerNamesAr else prayerNamesEn
-        
-        val today = Calendar.getInstance()
-        val prayerCalendars = prayerKeys.mapIndexed { index, key ->
-            val timeStr = timings[key] ?: "12:00"
-            val parts = timeStr.split(":")
-            val hour = parts.getOrElse(0) { "12" }.trim().split(" ")[0].toIntOrNull() ?: 12
-            val minute = parts.getOrElse(1) { "00" }.trim().split(" ")[0].toIntOrNull() ?: 0
-            
-            Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, hour)
-                set(Calendar.MINUTE, minute)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            } to prayerNames[index]
+        val isArabic = lang == "ar"
+        val prayerNames = when (lang) {
+            "ar" -> prayerNamesAr
+            "fr" -> prayerNamesFr
+            else -> prayerNamesEn
         }
-        
-        // Find last passed prayer and next upcoming prayer
-        var lastPrayerIndex: Int? = null
-        var lastPrayerTime: Calendar? = null
-        var nextPrayerIndex: Int? = null
-        var nextPrayerTime: Calendar? = null
-        
-        for (i in prayerCalendars.indices) {
-            val (prayerCal, _) = prayerCalendars[i]
-            if (now.before(prayerCal)) {
-                nextPrayerIndex = i
-                nextPrayerTime = prayerCal
-                break
-            } else {
-                lastPrayerIndex = i
-                lastPrayerTime = prayerCal
+
+        // Most recent prayer that already started (for the grace window):
+        // scan yesterday/today for the latest instant <= now.
+        var lastIndex = -1
+        var lastEpoch = Long.MIN_VALUE
+        var lastLabel = ""
+        for (offset in -1..0) {
+            val day = AdhanAlarmScheduler.getPrayerDay(this, AdhanAlarmScheduler.dayOffset(offset)) ?: continue
+            for (i in 0..4) {
+                val e = day.epochs[i]
+                if (e <= now && e > lastEpoch) {
+                    lastIndex = i
+                    lastEpoch = e
+                    lastLabel = day.labels[i]
+                }
             }
         }
-        
-        // Check for grace window (within 30 min after last prayer)
-        if (lastPrayerTime != null && lastPrayerIndex != null) {
-            val elapsedMinutes = (now.timeInMillis - lastPrayerTime.timeInMillis) / 60000
-            if (elapsedMinutes < GRACE_WINDOW_MINUTES) {
-                // Grace window - show elapsed time with + sign
-                val elapsed = now.timeInMillis - lastPrayerTime.timeInMillis
-                val countdownStr = formatDuration(elapsed, isPositive = true)
-                val prayerName = prayerNames[lastPrayerIndex]
-                val prayerTimeStr = formatPrayerTime(lastPrayerTime, isArabic)
-                
+
+        if (lastIndex >= 0) {
+            val elapsed = now - lastEpoch
+            if (elapsed < GRACE_WINDOW_MINUTES * 60_000L) {
                 return PrayerStatus(
-                    prayerName = prayerName,
-                    prayerTime = prayerTimeStr,
-                    countdown = countdownStr,
+                    prayerName = prayerNames[lastIndex],
+                    prayerTime = formatPrayerTime(lastLabel, isArabic),
+                    countdown = formatDuration(elapsed, isPositive = true),
                     isGrace = true,
-                    isWarning = false
+                    isWarning = false,
+                    anchorMillis = lastEpoch
                 )
             }
         }
-        
-        // If all prayers passed, next is tomorrow's Fajr - use tomorrow's
-        // exact time when the multi-day cache has it
-        if (nextPrayerIndex == null) {
-            nextPrayerIndex = 0
-            val tomorrowFajrStr = tomorrowTimings?.get("Fajr")
-            nextPrayerTime = if (!tomorrowFajrStr.isNullOrEmpty()) {
-                val parts = tomorrowFajrStr.split(":")
-                val hour = parts.getOrElse(0) { "5" }.trim().split(" ")[0].toIntOrNull() ?: 5
-                val minute = parts.getOrElse(1) { "0" }.trim().split(" ")[0].toIntOrNull() ?: 0
-                Calendar.getInstance().apply {
-                    add(Calendar.DAY_OF_YEAR, 1)
-                    set(Calendar.HOUR_OF_DAY, hour)
-                    set(Calendar.MINUTE, minute)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }
-            } else {
-                prayerCalendars[0].first.apply {
-                    add(Calendar.DAY_OF_YEAR, 1)
-                }
-            }
+
+        // Next upcoming prayer = earliest next occurrence
+        var nextIndex = -1
+        for (i in occurrences.indices) {
+            val o = occurrences[i] ?: continue
+            if (nextIndex < 0 || o.second < occurrences[nextIndex]!!.second) nextIndex = i
         }
-        
-        // Normal countdown to next prayer
-        val remaining = nextPrayerTime!!.timeInMillis - now.timeInMillis
-        val remainingMinutes = remaining / 60000
-        val isWarning = remainingMinutes < WARNING_MINUTES
-        val countdownStr = formatDuration(remaining, isPositive = false)
-        val prayerName = prayerNames[nextPrayerIndex!!]
-        val prayerTimeStr = formatPrayerTime(nextPrayerTime, isArabic)
-        
+        if (nextIndex < 0) {
+            return PrayerStatus(prayerNames[0], "--:--", "", isGrace = false, isWarning = false, anchorMillis = null)
+        }
+        val (day, epoch) = occurrences[nextIndex]!!
+        val remaining = (epoch - now).coerceAtLeast(0L)
         return PrayerStatus(
-            prayerName = prayerName,
-            prayerTime = prayerTimeStr,
-            countdown = countdownStr,
+            prayerName = prayerNames[nextIndex],
+            prayerTime = formatPrayerTime(day.labels[nextIndex], isArabic),
+            countdown = formatDuration(remaining, isPositive = false),
             isGrace = false,
-            isWarning = isWarning
+            isWarning = remaining / 60000 < WARNING_MINUTES,
+            anchorMillis = epoch
         )
     }
-    
+
     /**
      * Format duration with sign and hide hours when 0
      */
@@ -1085,29 +1154,29 @@ class AdhanForegroundService : Service() {
         val sign = if (isPositive) "+" else "-"
         
         return if (hours > 0) {
-            String.format("%s %02d:%02d:%02d", sign, hours, minutes, seconds)
+            String.format(Locale.US, "%s %02d:%02d:%02d", sign, hours, minutes, seconds)
         } else {
-            String.format("%s %02d:%02d", sign, minutes, seconds)
+            String.format(Locale.US, "%s %02d:%02d", sign, minutes, seconds)
         }
     }
     
     /**
-     * Format prayer time for display
+     * Format a location wall-clock "HH:mm" for display (12h, Latin digits).
      */
-    private fun formatPrayerTime(cal: Calendar, isArabic: Boolean): String {
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
-        val minute = cal.get(Calendar.MINUTE)
+    private fun formatPrayerTime(label: String, isArabic: Boolean): String {
+        val parts = label.trim().split(":")
+        val hour = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: return label
+        val minute = parts.getOrNull(1)?.trim()?.split(" ")?.get(0)?.toIntOrNull() ?: return label
         val hour12 = if (hour > 12) hour - 12 else if (hour == 0) 12 else hour
         val period = if (isArabic) {
             if (hour >= 12) "م" else "ص"
         } else {
             if (hour >= 12) "PM" else "AM"
         }
-        
-        return String.format("%d:%02d %s", hour12, minute, period)
+        return String.format(Locale.US, "%d:%02d %s", hour12, minute, period)
     }
-    
-    private fun buildNotification(title: String, body: String): Notification {
+
+    private fun buildNotification(content: LiveContent): Notification {
         val openAppIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -1117,7 +1186,7 @@ class AdhanForegroundService : Service() {
             openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        
+
         val dismissIntent = Intent(this, NotificationDismissReceiver::class.java).apply {
             action = "com.example.adhan_app.NOTIFICATION_DISMISSED"
         }
@@ -1127,23 +1196,36 @@ class AdhanForegroundService : Service() {
             dismissIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(body)
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(content.title)
+            .setContentText(content.body)
             .setSmallIcon(R.drawable.ic_stat_adhan)
             .setOngoing(true)
             .setAutoCancel(false)
             .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openAppPendingIntent)
             .setDeleteIntent(dismissPendingIntent)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
+
+        val anchor = content.whenMillis
+        if (anchor != null) {
+            // System-drawn ticking timer: counts down to the next prayer, or
+            // up from the last one during the grace window.
+            builder.setWhen(anchor)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(content.countDown)
+        } else {
+            builder.setShowWhen(false)
+        }
+        return builder.build()
     }
-    
+
     /**
      * Data class for prayer status
      */
@@ -1152,6 +1234,8 @@ class AdhanForegroundService : Service() {
         val prayerTime: String,
         val countdown: String,
         val isGrace: Boolean,
-        val isWarning: Boolean
+        val isWarning: Boolean,
+        /** Instant the chronometer counts down to (or up from, in grace). */
+        val anchorMillis: Long?
     )
 }

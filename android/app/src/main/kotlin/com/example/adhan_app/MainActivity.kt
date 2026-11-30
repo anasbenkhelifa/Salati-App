@@ -24,23 +24,23 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "startService" -> {
-                    val title = call.argument<String>("title") ?: "Adhan App"
-                    val body = call.argument<String>("body") ?: "Prayer times"
-                    startForegroundService(title, body)
+                    // Live countdown requested (mode Always/Dynamic). The
+                    // native side decides visibility itself (dynamic window).
                     setEnabled(true)
-                    // Also schedule alarms when service starts
-                    AdhanAlarmScheduler.scheduleAllTodayAlarms(this)
+                    AdhanAlarmScheduler.scheduleUpcoming(this) // also arms the dynamic-window alarm
+                    LiveNotification.ensureShown(this)
                     result.success(true)
                 }
                 "stopService" -> {
-                    stopForegroundService()
                     setEnabled(false)
+                    stopForegroundService()
+                    LiveNotification.scheduleWindowAlarm(this)
                     result.success(true)
                 }
                 "updateNotification" -> {
-                    val title = call.argument<String>("title") ?: "Adhan App"
-                    val body = call.argument<String>("body") ?: "Prayer times"
-                    updateNotification(title, body)
+                    // Title/body from Dart are ignored: the native service
+                    // computes the content from the shared cache.
+                    LiveNotification.ensureShown(this)
                     result.success(true)
                 }
                 "isServiceRunning" -> {
@@ -156,7 +156,9 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ALARM_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "scheduleAllAlarms" -> {
-                    AdhanAlarmScheduler.scheduleAllTodayAlarms(this)
+                    AdhanAlarmScheduler.scheduleUpcoming(this)
+                    PrayerWidgetProvider.updateAll(this)
+                    AdhanForegroundService.getInstance()?.refreshPrayerNotification()
                     result.success(true)
                 }
                 "cancelAllAlarms" -> {
@@ -202,34 +204,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun startForegroundService(title: String, body: String) {
-        val intent = Intent(this, AdhanForegroundService::class.java).apply {
-            putExtra(AdhanForegroundService.EXTRA_TITLE, title)
-            putExtra(AdhanForegroundService.EXTRA_BODY, body)
-        }
-        
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
-        }
-    }
-
+    /** Stop the countdown without (re)creating the service just to stop it. */
     private fun stopForegroundService() {
-        val intent = Intent(this, AdhanForegroundService::class.java).apply {
-            action = AdhanForegroundService.ACTION_STOP
+        val service = AdhanForegroundService.getInstance() ?: return
+        if (service.isAdhanPlaying) {
+            // Let the adhan finish; the service stops itself afterwards
+            // because the live notification is now disabled.
+            return
         }
-        startService(intent)
-    }
-
-    private fun updateNotification(title: String, body: String) {
-        val service = AdhanForegroundService.getInstance()
-        if (service != null) {
-            service.updateNotificationContent(title, body)
-        } else {
-            // Service not running, start it
-            startForegroundService(title, body)
-        }
+        stopService(Intent(this, AdhanForegroundService::class.java))
     }
 
     private fun isEnabled(): Boolean {

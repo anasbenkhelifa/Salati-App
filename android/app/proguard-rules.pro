@@ -11,6 +11,19 @@
 
 # Keep Flutter Local Notifications
 -keep class com.dexterous.flutterlocalnotifications.** { *; }
+# ...and the Gson it uses to persist scheduled notifications (without these,
+# R8 full mode strips generic signatures and loading the saved schedule
+# crashes with "Missing type parameter").
+-keep class com.google.gson.reflect.TypeToken { *; }
+-keep class * extends com.google.gson.reflect.TypeToken
+-keepattributes InnerClasses,EnclosingMethod
+-keep class * extends com.google.gson.TypeAdapter
+-keep class * implements com.google.gson.TypeAdapterFactory
+-keep class * implements com.google.gson.JsonSerializer
+-keep class * implements com.google.gson.JsonDeserializer
+-keepclassmembers,allowobfuscation class * {
+  @com.google.gson.annotations.SerializedName <fields>;
+}
 
 # Keep our app classes
 -keep class com.example.adhan_app.** { *; }
@@ -21,7 +34,7 @@
 # Prevent R8 from removing classes used via reflection
 -keepattributes *Annotation*
 -keepattributes Signature
--keepattributes Exception
+-keepattributes Exceptions
 
 # Ignore missing Play Core classes (not used in this app)
 -dontwarn com.google.android.play.core.**

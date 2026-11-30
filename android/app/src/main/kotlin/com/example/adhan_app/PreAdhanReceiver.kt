@@ -22,6 +22,7 @@ class PreAdhanReceiver : BroadcastReceiver() {
         const val EXTRA_PRAYER_ID = "prayer_id"
         const val EXTRA_PRAYER_NAME = "prayer_name"
         const val EXTRA_MINUTES_UNTIL = "minutes_until"
+        const val EXTRA_PRAYER_EPOCH = "prayer_epoch"
         const val CHANNEL_ID = "pre_adhan_channel"
         const val NOTIFICATION_ID_BASE = 3000
     }
@@ -29,7 +30,20 @@ class PreAdhanReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val prayerId = intent.getIntExtra(EXTRA_PRAYER_ID, 0)
         val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "Prayer"
-        val minutesUntil = intent.getIntExtra(EXTRA_MINUTES_UNTIL, 15)
+        val prayerEpoch = intent.getLongExtra(EXTRA_PRAYER_EPOCH, 0L)
+        val now = System.currentTimeMillis()
+        // A delayed (inexact / OEM-deferred) reminder must not announce
+        // "15 minutes to Dhuhr" after Dhuhr has started: use the real
+        // remaining time, and drop it if the prayer already began.
+        if (prayerEpoch > 0 && prayerEpoch <= now) {
+            Log.d(TAG, "Pre-adhan for $prayerName arrived after the prayer time, skipping")
+            return
+        }
+        val minutesUntil = if (prayerEpoch > 0) {
+            ((prayerEpoch - now + 30_000L) / 60_000L).toInt().coerceAtLeast(1)
+        } else {
+            intent.getIntExtra(EXTRA_MINUTES_UNTIL, 15)
+        }
         
         Log.d(TAG, "Pre-adhan reminder: $prayerName in $minutesUntil minutes")
         
@@ -45,13 +59,15 @@ class PreAdhanReceiver : BroadcastReceiver() {
         }
         
         // Get language preference
-        val isArabic = prefs.getString("flutter.app_language", "ar") == "ar"
-        
+        val lang = prefs.getString("flutter.app_language", "ar") ?: "ar"
+        val isArabic = lang == "ar"
+
         // Create notification channel
         createNotificationChannel(context, isArabic)
-        
+
         // Show reminder notification
-        showReminderNotification(context, prayerName, minutesUntil, isArabic, prayerId)
+        showReminderNotification(context, prayerName, minutesUntil, lang, prayerId,
+            if (prayerEpoch > 0) prayerEpoch else now + minutesUntil * 60_000L)
     }
     
     private fun createNotificationChannel(context: Context, isArabic: Boolean) {
@@ -82,9 +98,11 @@ class PreAdhanReceiver : BroadcastReceiver() {
         context: Context,
         prayerName: String,
         minutesUntil: Int,
-        isArabic: Boolean,
-        prayerId: Int
+        lang: String,
+        prayerId: Int,
+        prayerEpoch: Long
     ) {
+        val isArabic = lang == "ar"
         val emoji = when (prayerName.lowercase()) {
             "fajr" -> "🌅"
             "dhuhr" -> "☀️"
@@ -107,17 +125,17 @@ class PreAdhanReceiver : BroadcastReceiver() {
         } else {
             prayerName
         }
-        
-        val title = if (isArabic) {
-            "$emoji $minutesUntil دقيقة حتى صلاة $localizedPrayerName"
-        } else {
-            "$emoji $minutesUntil minutes to $localizedPrayerName"
+
+        val title = when (lang) {
+            "ar" -> "$emoji ${arabicMinutes(minutesUntil)} حتى صلاة $localizedPrayerName"
+            "fr" -> "$emoji $localizedPrayerName dans $minutesUntil min"
+            else -> "$emoji $minutesUntil ${if (minutesUntil == 1) "minute" else "minutes"} to $localizedPrayerName"
         }
-        
-        val body = if (isArabic) {
-            "استعد للصلاة"
-        } else {
-            "Prepare for prayer"
+
+        val body = when (lang) {
+            "ar" -> "استعد للصلاة"
+            "fr" -> "Préparez-vous pour la prière"
+            else -> "Prepare for prayer"
         }
         
         // Open app intent
@@ -132,9 +150,12 @@ class PreAdhanReceiver : BroadcastReceiver() {
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(body)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_adhan)
             .setColor(0xFF4CAF50.toInt()) // Green for reminder
             .setAutoCancel(true)
+            // Disappear once the prayer starts — a stale "15 min to Asr"
+            // after Asr began is misleading (also on mirrored watches)
+            .setTimeoutAfter((prayerEpoch - System.currentTimeMillis()).coerceAtLeast(60_000L))
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -145,5 +166,13 @@ class PreAdhanReceiver : BroadcastReceiver() {
         manager.notify(NOTIFICATION_ID_BASE + prayerId, notification)
         
         Log.d(TAG, "Showed pre-adhan notification: $title")
+    }
+
+    /** Arabic count phrase with correct number agreement. */
+    private fun arabicMinutes(n: Int): String = when {
+        n == 1 -> "دقيقة واحدة"
+        n == 2 -> "دقيقتان"
+        n in 3..10 -> "$n دقائق"
+        else -> "$n دقيقة"
     }
 }

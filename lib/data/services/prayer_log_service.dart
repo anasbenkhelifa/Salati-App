@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'prayer_schedule.dart';
+import 'prayer_times_api_service.dart';
 
 /// Local prayer journal: which prayers were marked as prayed, per day.
 /// Stored as 'prayer_log_yyyy-MM-dd' → {"fajr":true,...}. Fully offline,
@@ -95,26 +97,15 @@ class PrayerLogService {
     } catch (_) {
       return;
     }
-    final today = byDate[dateKey(now)];
-    if (today is! Map) return;
-
-    const apiNames = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
-    DateTime? parse(Object? s) {
-      if (s is! String) return null;
-      final parts = s.split(':');
-      if (parts.length < 2) return null;
-      final h = int.tryParse(parts[0]);
-      final m = int.tryParse(parts[1].split(' ')[0]);
-      if (h == null || m == null) return null;
-      return DateTime(now.year, now.month, now.day, h, m);
-    }
+    final schedule = _scheduleFor(byDate[dateKey(now)], now);
+    if (schedule == null) return;
 
     final log = await loadDay(now);
     var changed = false;
     for (int i = 0; i < prayerKeys.length - 1; i++) {
       if (log.containsKey(prayerKeys[i])) continue;
-      final nextTime = parse(today[apiNames[i + 1]]);
-      if (nextTime != null && now.isAfter(nextTime)) {
+      final nextTime = schedule.times[i + 1];
+      if (now.isAfter(nextTime)) {
         log[prayerKeys[i]] = false;
         changed = true;
       }
@@ -139,24 +130,28 @@ class PrayerLogService {
     } catch (_) {
       return {};
     }
-    final today = byDate[dateKey];
-    if (today is! Map) return {};
+    final schedule = _scheduleFor(byDate[dateKey], now);
+    if (schedule == null) return {};
 
-    const apiNames = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
     final future = <String>{};
     for (int i = 0; i < prayerKeys.length; i++) {
-      final s = today[apiNames[i]];
-      if (s is! String) continue;
-      final parts = s.split(':');
-      if (parts.length < 2) continue;
-      final h = int.tryParse(parts[0]);
-      final m = int.tryParse(parts[1].split(' ')[0]);
-      if (h == null || m == null) continue;
-      if (now.isBefore(DateTime(now.year, now.month, now.day, h, m))) {
-        future.add(prayerKeys[i]);
-      }
+      if (now.isBefore(schedule.times[i])) future.add(prayerKeys[i]);
     }
     return future;
+  }
+
+  /// Instant-based schedule for one cached day (handles Isha after midnight
+  /// and DST via the stored epoch instants).
+  static PrayerSchedule? _scheduleFor(Object? entry, DateTime day) {
+    if (entry is! Map) return null;
+    try {
+      return PrayerSchedule.fromTimings(
+        AlAdhanTimings.fromJson(Map<String, dynamic>.from(entry)),
+        baseDate: day,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Number of prayers marked prayed between [from] and today inclusive.

@@ -16,6 +16,7 @@ import '../widgets/location_picker_sheet.dart';
 import '../widgets/pressable_scale.dart';
 import '../widgets/hijri_calendar_sheet.dart';
 import '../../data/services/bilingual_location_service.dart';
+import '../../data/services/prayer_schedule.dart';
 import 'package:provider/provider.dart';
 
 /// Home screen with LIVE clock, Hijri date, and Prayer Status
@@ -392,40 +393,26 @@ class _HomeScreenState extends State<HomeScreen> {
       t(context, 'isha'),
     ];
 
-    final today = DateTime(_now.year, _now.month, _now.day);
-    final times = _getPrayerTimes(timings, today);
-
-    // Find last and next prayers
-    int? lastPrayerIndex;
-    DateTime? lastPrayerTime;
-    int? nextPrayerIndex;
-    DateTime? nextPrayerTime;
-    bool isGraceWindow = false;
-
-    for (int i = 0; i < times.length; i++) {
-      if (_now.isBefore(times[i])) {
-        nextPrayerIndex = i;
-        nextPrayerTime = times[i];
-        break;
-      } else {
-        lastPrayerIndex = i;
-        lastPrayerTime = times[i];
-      }
+    // Instant-based schedule (handles Isha after midnight, DST days and
+    // a device timezone different from the location's)
+    final schedule = _prayerProvider.schedule ?? PrayerSchedule.fromTimings(timings);
+    if (schedule == null) {
+      return _PrayerStatus(
+        prayerName: prayerNames[0],
+        prayerTime: '--:--',
+        countdownSign: '',
+        countdownTime: '--:--',
+        color: AppTheme.currentActiveGlow,
+      );
     }
-
-    // Check for grace window (within 30 min after last prayer)
-    if (lastPrayerTime != null) {
-      final elapsed = _now.difference(lastPrayerTime);
-      if (elapsed.inMinutes < _graceWindowMinutes) {
-        isGraceWindow = true;
-      }
-    }
-
-    // If all prayers passed, next is tomorrow's Fajr
-    if (nextPrayerIndex == null) {
-      nextPrayerIndex = 0;
-      nextPrayerTime = times[0].add(const Duration(days: 1));
-    }
+    final last = schedule.previous(_now);
+    final next = schedule.next(_now);
+    final int lastPrayerIndex = last.index;
+    final DateTime lastPrayerTime = last.time;
+    final int nextPrayerIndex = next.index;
+    final DateTime nextPrayerTime = next.time;
+    final bool isGraceWindow =
+        _now.difference(lastPrayerTime).inMinutes < _graceWindowMinutes;
 
     // Determine color and countdown
     Color color;
@@ -434,7 +421,7 @@ class _HomeScreenState extends State<HomeScreen> {
     String prayerName;
     String prayerTime;
 
-    if (isGraceWindow && lastPrayerIndex != null && lastPrayerTime != null) {
+    if (isGraceWindow) {
       // Grace window: counting UP from last prayer
       final elapsed = _now.difference(lastPrayerTime);
       final parts = formatCountdownParts(elapsed, sign: '+');
@@ -442,15 +429,17 @@ class _HomeScreenState extends State<HomeScreen> {
       countdownTime = parts.time;
       color = const Color(0xFF4CAF50); // Calm green
       prayerName = prayerNames[lastPrayerIndex];
-      prayerTime = _formatPrayerTime(lastPrayerTime, isArabic);
+      prayerTime = _formatPrayerTime(
+          _prayerProvider.locationWallClock(lastPrayerTime), isArabic);
     } else {
       // Normal countdown to next prayer
-      final remaining = nextPrayerTime!.difference(_now);
+      final remaining = nextPrayerTime.difference(_now);
       final parts = formatCountdownParts(remaining, sign: '-');
       countdownSign = parts.sign;
       countdownTime = parts.time;
-      prayerName = prayerNames[nextPrayerIndex!];
-      prayerTime = _formatPrayerTime(nextPrayerTime, isArabic);
+      prayerName = prayerNames[nextPrayerIndex];
+      prayerTime = _formatPrayerTime(
+          _prayerProvider.locationWallClock(nextPrayerTime), isArabic);
 
       // Color: red if within last 20 minutes, otherwise normal
       if (remaining.inMinutes < _warningMinutes) {
@@ -467,25 +456,6 @@ class _HomeScreenState extends State<HomeScreen> {
       countdownTime: countdownTime,
       color: color,
     );
-  }
-
-  List<DateTime> _getPrayerTimes(AlAdhanTimings timings, DateTime date) {
-    final times = <DateTime>[];
-    for (final timeStr in [
-      timings.fajr,
-      timings.dhuhr,
-      timings.asr,
-      timings.maghrib,
-      timings.isha,
-    ]) {
-      final parts = timeStr.split(':');
-      if (parts.length >= 2) {
-        final hour = int.tryParse(parts[0]) ?? 0;
-        final minute = int.tryParse(parts[1].split(' ')[0]) ?? 0;
-        times.add(DateTime(date.year, date.month, date.day, hour, minute));
-      }
-    }
-    return times;
   }
 
   String _formatPrayerTime(DateTime time, bool isArabic) {
@@ -511,28 +481,9 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Fraction of the interval between the previous and next prayer that
   /// has already elapsed (0..1), or null when prayer data isn't loaded.
   double? _prayerIntervalProgress() {
-    final response = _prayerProvider.response;
-    if (response == null) return null;
-    final today = DateTime(_now.year, _now.month, _now.day);
-    final times = _getPrayerTimes(response.timings, today);
-    if (times.length < 5) return null;
-
-    DateTime? prev;
-    DateTime? next;
-    for (final t in times) {
-      if (_now.isBefore(t)) {
-        next = t;
-        break;
-      }
-      prev = t;
-    }
-    // Before Fajr: count from yesterday's Isha. After Isha: to tomorrow's Fajr.
-    prev ??= times[4].subtract(const Duration(days: 1));
-    next ??= times[0].add(const Duration(days: 1));
-
-    final total = next.difference(prev).inSeconds;
-    if (total <= 0) return null;
-    return (_now.difference(prev).inSeconds / total).clamp(0.0, 1.0);
+    final schedule = _prayerProvider.schedule;
+    if (schedule == null) return null;
+    return schedule.progress(_now);
   }
 
   /// Analog clock wrapped in the prayer-interval progress ring.

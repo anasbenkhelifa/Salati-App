@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Resources referenced only by NAME from Dart (flutter_local_notifications
+     icon strings) must survive shrinkResources, or notifications fail
+     silently when the system can't find the icon. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_adhan" />

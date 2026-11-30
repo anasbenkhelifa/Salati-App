@@ -26,8 +26,6 @@ class MidnightRefreshReceiver : BroadcastReceiver() {
          * Schedule the midnight refresh alarm
          */
         fun scheduleMidnightAlarm(context: Context) {
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            
             // Calculate next midnight
             val midnight = Calendar.getInstance().apply {
                 add(Calendar.DAY_OF_MONTH, 1)
@@ -45,21 +43,9 @@ class MidnightRefreshReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             
-            // Use setExactAndAllowWhileIdle for reliable Doze firing
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    midnight.timeInMillis,
-                    pendingIntent
-                )
-            } else {
-                alarmManager.setExact(
-                    AlarmManager.RTC_WAKEUP,
-                    midnight.timeInMillis,
-                    pendingIntent
-                )
-            }
-            
+            // Exact when permitted, inexact otherwise (never throws)
+            AdhanAlarmScheduler.setAlarmSafely(context, midnight.timeInMillis, pendingIntent)
+
             Log.d(TAG, "Scheduled midnight refresh for ${midnight.time}")
         }
         
@@ -82,26 +68,18 @@ class MidnightRefreshReceiver : BroadcastReceiver() {
     
     override fun onReceive(context: Context, intent: Intent) {
         Log.d(TAG, "Midnight refresh triggered!")
-        
-        try {
-            // 1. Reschedule all prayer alarms for today (also re-arms the
-            //    tomorrow-Fajr fallback as backup)
-            AdhanAlarmScheduler.scheduleAllTodayAlarms(context)
 
-            // 2. Restart the foreground service to refresh notification
-            val serviceIntent = Intent(context, AdhanForegroundService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(serviceIntent)
-            } else {
-                context.startService(serviceIntent)
-            }
-            
-            // 4. Schedule the next midnight alarm (daily repeating)
-            scheduleMidnightAlarm(context)
-            
-            Log.d(TAG, "Midnight refresh completed - alarms rescheduled")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error during midnight refresh: ${e.message}")
-        }
+        // 1. Re-arm every prayer alarm for its next occurrence (also re-arms
+        //    this midnight alarm). Independent of the steps below.
+        AdhanAlarmScheduler.scheduleUpcoming(context)
+
+        // 2. Refresh the home-screen widget (new day: Hijri date, times)
+        PrayerWidgetProvider.updateAll(context)
+
+        // 3. Refresh the live countdown — ONLY if it should be visible.
+        //    (Previously this started the service unconditionally, bringing
+        //    the countdown back every night for users who turned it off.)
+        LiveNotification.ensureShown(context)
+        Log.d(TAG, "Midnight refresh completed")
     }
 }

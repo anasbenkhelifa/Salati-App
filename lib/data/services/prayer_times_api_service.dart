@@ -17,6 +17,22 @@ class AlAdhanTimings {
   final String imsak;
   final String midnight;
 
+  /// Absolute instants (ms since epoch, UTC) of each prayer. These are the
+  /// source of truth for countdowns and alarms: they stay correct across DST
+  /// changes, when Isha falls after midnight, and when the device timezone
+  /// differs from the location's. The HH:mm strings above are display-only
+  /// (wall clock at the prayer location). Null for caches written by older
+  /// app versions.
+  final int? fajrMs;
+  final int? sunriseMs;
+  final int? dhuhrMs;
+  final int? asrMs;
+  final int? maghribMs;
+  final int? ishaMs;
+
+  /// The following day's Fajr instant (next prayer after Isha).
+  final int? nextFajrMs;
+
   AlAdhanTimings({
     required this.fajr,
     required this.sunrise,
@@ -26,11 +42,51 @@ class AlAdhanTimings {
     required this.isha,
     required this.imsak,
     required this.midnight,
+    this.fajrMs,
+    this.sunriseMs,
+    this.dhuhrMs,
+    this.asrMs,
+    this.maghribMs,
+    this.ishaMs,
+    this.nextFajrMs,
   });
 
+  /// Whether absolute instants are available (fresh calculation / new cache).
+  bool get hasInstants =>
+      fajrMs != null &&
+      dhuhrMs != null &&
+      asrMs != null &&
+      maghribMs != null &&
+      ishaMs != null;
+
+  /// Machine-readable map, shared with the native side via SharedPreferences.
+  Map<String, dynamic> toJsonMap() => {
+        'Fajr': fajr,
+        'Sunrise': sunrise,
+        'Dhuhr': dhuhr,
+        'Asr': asr,
+        'Maghrib': maghrib,
+        'Isha': isha,
+        'Imsak': imsak,
+        'Midnight': midnight,
+        if (fajrMs != null) 'FajrMs': fajrMs,
+        if (sunriseMs != null) 'SunriseMs': sunriseMs,
+        if (dhuhrMs != null) 'DhuhrMs': dhuhrMs,
+        if (asrMs != null) 'AsrMs': asrMs,
+        if (maghribMs != null) 'MaghribMs': maghribMs,
+        if (ishaMs != null) 'IshaMs': ishaMs,
+        if (nextFajrMs != null) 'NextFajrMs': nextFajrMs,
+      };
+
   factory AlAdhanTimings.fromJson(Map<String, dynamic> json) {
-    String cleanTime(String time) {
+    String cleanTime(Object? time) {
+      if (time is! String) return '';
       return time.replaceAll(RegExp(r'\s*\(.*\)'), '').trim();
+    }
+
+    int? ms(String key) {
+      final v = json[key];
+      return v is num ? v.toInt() : null;
     }
     return AlAdhanTimings(
       fajr: cleanTime(json['Fajr'] ?? json['fajr'] ?? ''),
@@ -41,6 +97,13 @@ class AlAdhanTimings {
       isha: cleanTime(json['Isha'] ?? json['isha'] ?? ''),
       imsak: cleanTime(json['Imsak'] ?? json['imsak'] ?? ''),
       midnight: cleanTime(json['Midnight'] ?? json['midnight'] ?? ''),
+      fajrMs: ms('FajrMs'),
+      sunriseMs: ms('SunriseMs'),
+      dhuhrMs: ms('DhuhrMs'),
+      asrMs: ms('AsrMs'),
+      maghribMs: ms('MaghribMs'),
+      ishaMs: ms('IshaMs'),
+      nextFajrMs: ms('NextFajrMs'),
     );
   }
 }
@@ -115,16 +178,7 @@ class AlAdhanResponse {
   Map<String, dynamic> toJson() {
     return {
       'data': {
-        'timings': {
-          'Fajr': timings.fajr,
-          'Sunrise': timings.sunrise,
-          'Dhuhr': timings.dhuhr,
-          'Asr': timings.asr,
-          'Maghrib': timings.maghrib,
-          'Isha': timings.isha,
-          'Imsak': timings.imsak,
-          'Midnight': timings.midnight,
-        },
+        'timings': timings.toJsonMap(),
         'meta': {
           'timezone': meta.timezone,
           'method': {'name': meta.method},
@@ -237,6 +291,101 @@ enum MadhabId {
 
 /// Service to calculate prayer times entirely OFFLINE using package:adhan
 class PrayerTimesApiService {
+  /// Latitudes tried, in order, when the real latitude has no sunrise/sunset
+  /// on the requested day (polar day / polar night). This is the classic
+  /// "nearest latitude" (aqrab al-bilad) fallback: keep the longitude, move
+  /// the observer to the nearest latitude where the sun still rises and sets.
+  static const List<double> _polarFallbackLatitudes = [65.0, 60.0, 55.0, 48.5];
+
+  /// Latitude above which Fajr/Isha twilight may never occur in summer, so a
+  /// dedicated high-latitude rule is applied instead of adhan's default
+  /// "middle of the night" (which collapses Isha and Fajr onto the same
+  /// minute — e.g. London on 21 June).
+  static const double highLatitudeThreshold = 48.0;
+
+  /// Legacy/renamed IANA zone ids that `lat_lng_to_timezone` still returns but
+  /// that may be missing from a trimmed tz database.
+  static const Map<String, String> _tzAliases = {
+    'Europe/Kiev': 'Europe/Kyiv',
+    'Europe/Uzhgorod': 'Europe/Kyiv',
+    'Europe/Zaporozhye': 'Europe/Kyiv',
+    'Asia/Rangoon': 'Asia/Yangon',
+    'Asia/Calcutta': 'Asia/Kolkata',
+    'Asia/Katmandu': 'Asia/Kathmandu',
+    'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+    'America/Godthab': 'America/Nuuk',
+  };
+
+  /// IANA zone name for a coordinate (offline lookup), never empty.
+  static String timezoneNameFor(double latitude, double longitude) {
+    final name = tzmap.latLngToTimezoneString(latitude, longitude);
+    if (name == 'unknown' || name.isEmpty) return 'UTC';
+    return name;
+  }
+
+  /// Resolve a tz [tz.Location] for [name], trying known aliases. Returns
+  /// null when the database has no such zone (caller falls back to a
+  /// longitude-based offset rather than failing the whole calculation).
+  static tz.Location? locationFor(String name) {
+    for (final candidate in [name, _tzAliases[name]]) {
+      if (candidate == null) continue;
+      try {
+        return tz.getLocation(candidate);
+      } catch (_) {}
+    }
+    debugPrint('[PrayerTimesApiService] Unknown timezone "$name"');
+    return null;
+  }
+
+  /// High-latitude rule appropriate for [latitude] and [params].
+  static HighLatitudeRule highLatitudeRuleFor(
+    double latitude,
+    CalculationParameters params,
+  ) {
+    if (latitude.abs() < highLatitudeThreshold) {
+      return HighLatitudeRule.middle_of_the_night;
+    }
+    // Angle-based (AlAdhan's default for high latitudes). It needs an Isha
+    // angle; interval-based methods (Umm al-Qura, Qatar) use 1/7 instead.
+    return params.ishaAngle != null
+        ? HighLatitudeRule.twilight_angle
+        : HighLatitudeRule.seventh_of_the_night;
+  }
+
+  /// Compute UTC prayer instants for [day] (a calendar date), falling back to
+  /// the nearest computable latitude in polar regions. Never throws for
+  /// polar conditions.
+  static PrayerTimes computeUtc(
+    double latitude,
+    double longitude,
+    DateTime day,
+    CalculationParameters params,
+  ) {
+    final components = DateComponents(day.year, day.month, day.day);
+    params.highLatitudeRule = highLatitudeRuleFor(latitude, params);
+    try {
+      return PrayerTimes.utc(Coordinates(latitude, longitude), components, params);
+    } on ArgumentError catch (e) {
+      // Sun never rises or never sets at this latitude today.
+      debugPrint('[PrayerTimesApiService] Polar conditions at $latitude: $e');
+    }
+    final sign = latitude < 0 ? -1.0 : 1.0;
+    for (final fallback in _polarFallbackLatitudes) {
+      if (fallback >= latitude.abs()) continue;
+      try {
+        return PrayerTimes.utc(
+          Coordinates(sign * fallback, longitude),
+          components,
+          params,
+        );
+      } on ArgumentError {
+        continue;
+      }
+    }
+    // 48.5° always has a sunrise and sunset; reaching here is a bug.
+    throw StateError('Prayer times not computable at $latitude,$longitude');
+  }
+
   Future<AlAdhanResponse> fetchPrayerTimesByCoordinates({
     required double latitude,
     required double longitude,
@@ -246,35 +395,36 @@ class PrayerTimesApiService {
     double elevation = 0,
   }) async {
     date ??= DateTime.now();
+    // The calendar day being calculated. Everything is computed as absolute
+    // UTC instants and each instant is converted to the location's wall clock
+    // on its own, so the UTC offset is always the one in force AT that prayer
+    // (correct on DST-change days, where the old code applied midnight's
+    // offset to the whole day and was one hour off).
+    final day = DateTime(date.year, date.month, date.day);
 
-    // Fix: Resolve offline timezone string precisely from lat/lng
-    String tzName = tzmap.latLngToTimezoneString(latitude, longitude);
-    if (tzName == 'unknown' || tzName.isEmpty) {
-      tzName = 'UTC'; // Fallback if absolutely necessary
-    }
+    final tzName = timezoneNameFor(latitude, longitude);
+    final location = locationFor(tzName);
+    final fallbackOffset = Duration(hours: (longitude / 15).round());
 
-    // Get current offset for that timezone (this dynamically handles Daylight Savings Time)
-    final location = tz.getLocation(tzName);
-    final nowTimezone = tz.TZDateTime.from(date, location);
-    final offsetSeconds = nowTimezone.timeZoneOffset.inSeconds;
-
-    final utcOffset = Duration(seconds: offsetSeconds);
-    
-    // We also want to correctly set the meta timezone to the resolved one
-    final metaTimezoneOffset = nowTimezone.timeZoneName;
+    /// Wall-clock time at the prayer location for a UTC instant.
+    DateTime toWall(DateTime utc) => location != null
+        ? tz.TZDateTime.from(utc, location)
+        : utc.toUtc().add(fallbackOffset);
 
     debugPrint('[PrayerTimesApiService] ========== OFFLINE CALCULATION ==========');
-    debugPrint('[PrayerTimesApiService] Lat: $latitude, Lng: $longitude');
-    debugPrint('[PrayerTimesApiService] Timezone: $tzName (Offset: ${utcOffset.inHours}h ${utcOffset.inMinutes.remainder(60)}m)');
+    debugPrint('[PrayerTimesApiService] Lat: $latitude, Lng: $longitude, '
+        'date: ${day.year}-${day.month}-${day.day}');
+    debugPrint('[PrayerTimesApiService] Timezone: $tzName'
+        '${location == null ? ' (unresolved, using ${fallbackOffset.inHours}h)' : ''}');
     debugPrint('[PrayerTimesApiService] Method: ${method.nameEn}, School: ${madhab.nameEn}');
 
-    final coordinates = Coordinates(latitude, longitude);
-    final params = method.getParametersForDate(date);
-    params.madhab = madhab.adhanMadhab;
+    CalculationParameters paramsFor(DateTime d) {
+      final p = method.getParametersForDate(d);
+      p.madhab = madhab.adhanMadhab;
+      return p;
+    }
 
-    // Calculate Prayer Times natively using explicit timezone offset
-    final dateComponents = DateComponents.from(date);
-    final prayers = PrayerTimes(coordinates, dateComponents, params, utcOffset: utcOffset);
+    final prayers = computeUtc(latitude, longitude, day, paramsFor(day));
 
     // ── Altitude (horizon dip) correction ───────────────────────────────────
     // The adhan package computes sunrise/sunset against a fixed sea-level
@@ -284,56 +434,64 @@ class PrayerTimesApiService {
     // depression is 0.0347·√(elevation_m) degrees. Only sunrise & Maghrib are
     // affected — Dhuhr (transit), Asr (shadow) and the Fajr/Isha twilight
     // angles are defined against the true horizon and stay unchanged.
-    DateTime sunriseTime = prayers.sunrise;
-    DateTime maghribTime = prayers.maghrib;
+    DateTime sunriseUtc = prayers.sunrise;
+    DateTime maghribUtc = prayers.maghrib;
     final elev = elevation.clamp(0.0, 9000.0);
     if (elev > 1.0 && method.appliesElevationCorrection) {
       try {
         final dip = 0.0347 * sqrt(elev); // degrees
-        final elevParams = method.getParametersForDate(date);
-        elevParams.madhab = madhab.adhanMadhab;
+        final elevParams = paramsFor(day);
         // Recompute sunset at the depressed horizon via the maghribAngle lever.
         elevParams.maghribAngle = (50.0 / 60.0) + dip;
-        final elevPrayers =
-            PrayerTimes(coordinates, dateComponents, elevParams, utcOffset: utcOffset);
+        final elevPrayers = computeUtc(latitude, longitude, day, elevParams);
         final delta = elevPrayers.maghrib.difference(prayers.maghrib);
         // Sanity guard: a genuine dip delay is small and positive.
         if (delta.inSeconds > 0 && delta.inMinutes < 30) {
-          maghribTime = elevPrayers.maghrib;
+          maghribUtc = elevPrayers.maghrib;
           // Sunrise shifts earlier by the same magnitude (symmetric about noon).
-          sunriseTime = prayers.sunrise.subtract(delta);
+          sunriseUtc = prayers.sunrise.subtract(delta);
         }
       } catch (e) {
         debugPrint('[PrayerTimesApiService] Elevation correction skipped: $e');
       }
     }
 
-    final formatter = DateFormat('HH:mm');
+    // Machine format — always Latin digits regardless of Intl.defaultLocale.
+    final formatter = DateFormat('HH:mm', 'en_US');
+    String fmt(DateTime utc) => formatter.format(toWall(utc));
 
-    // Calculate Midnight (between Maghrib and Fajr next day) natively if needed, 
-    // or estimate it (halfway between sunset and sunrise)
-    final tomorrow = date.add(const Duration(days: 1));
-    final tomorrowPrayers = PrayerTimes(coordinates, DateComponents.from(tomorrow), params, utcOffset: utcOffset);
-    
-    // In Islam, night usually starts at Maghrib and ends at Fajr. Midnight is halfway.
-    final nightDuration = tomorrowPrayers.fajr.difference(maghribTime);
-    final midnight = maghribTime.add(Duration(minutes: nightDuration.inMinutes ~/ 2));
+    // Tomorrow's Fajr: needed for "next prayer" after Isha and for midnight.
+    final nextDay = DateTime(day.year, day.month, day.day + 1);
+    final tomorrowPrayers =
+        computeUtc(latitude, longitude, nextDay, paramsFor(nextDay));
+
+    // Islamic midnight: halfway between Maghrib and the next Fajr.
+    final nightDuration = tomorrowPrayers.fajr.difference(maghribUtc);
+    final midnight =
+        maghribUtc.add(Duration(minutes: nightDuration.inMinutes ~/ 2));
 
     // Imsak is typically 10 minutes before Fajr
     final imsak = prayers.fajr.subtract(const Duration(minutes: 10));
 
     final timings = AlAdhanTimings(
-      fajr: formatter.format(prayers.fajr),
-      sunrise: formatter.format(sunriseTime),
-      dhuhr: formatter.format(prayers.dhuhr),
-      asr: formatter.format(prayers.asr),
-      maghrib: formatter.format(maghribTime),
-      isha: formatter.format(prayers.isha),
-      imsak: formatter.format(imsak),
-      midnight: formatter.format(midnight),
+      fajr: fmt(prayers.fajr),
+      sunrise: fmt(sunriseUtc),
+      dhuhr: fmt(prayers.dhuhr),
+      asr: fmt(prayers.asr),
+      maghrib: fmt(maghribUtc),
+      isha: fmt(prayers.isha),
+      imsak: fmt(imsak),
+      midnight: fmt(midnight),
+      fajrMs: prayers.fajr.millisecondsSinceEpoch,
+      sunriseMs: sunriseUtc.millisecondsSinceEpoch,
+      dhuhrMs: prayers.dhuhr.millisecondsSinceEpoch,
+      asrMs: prayers.asr.millisecondsSinceEpoch,
+      maghribMs: maghribUtc.millisecondsSinceEpoch,
+      ishaMs: prayers.isha.millisecondsSinceEpoch,
+      nextFajrMs: tomorrowPrayers.fajr.millisecondsSinceEpoch,
     );
 
-    final readableDate = DateFormat('dd MMM yyyy').format(date);
+    final readableDate = DateFormat('dd MMM yyyy', 'en_US').format(day);
 
     return AlAdhanResponse(
       timings: timings,

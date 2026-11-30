@@ -17,24 +17,16 @@ class NotificationDismissReceiver : BroadcastReceiver() {
     }
     
     override fun onReceive(context: Context, intent: Intent?) {
-        Log.d(TAG, "Notification dismissed - restarting service")
-        
-        val title = intent?.getStringExtra(AdhanForegroundService.EXTRA_TITLE) ?: "Adhan App"
-        val body = intent?.getStringExtra(AdhanForegroundService.EXTRA_BODY) ?: "Prayer times"
-        
-        // Restart the foreground service
-        val serviceIntent = Intent(context, AdhanForegroundService::class.java).apply {
-            putExtra(AdhanForegroundService.EXTRA_TITLE, title)
-            putExtra(AdhanForegroundService.EXTRA_BODY, body)
+        // Android 14+ lets users swipe away foreground-service notifications.
+        // Re-post it only while the live countdown is meant to be visible
+        // (mode Always / inside the Dynamic window).
+        if (!LiveNotification.shouldShow(context)) {
+            Log.d(TAG, "Notification dismissed - live countdown not wanted now")
+            return
         }
-        
+        Log.d(TAG, "Notification dismissed - re-posting live countdown")
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(serviceIntent)
-            } else {
-                context.startService(serviceIntent)
-            }
-            Log.d(TAG, "Service restart initiated")
+            context.startForegroundService(Intent(context, AdhanForegroundService::class.java))
         } catch (e: Exception) {
             Log.e(TAG, "Failed to restart service: ${e.message}")
         }

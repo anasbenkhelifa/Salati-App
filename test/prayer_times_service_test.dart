@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:adhan_app/data/services/prayer_times_api_service.dart';
 
 /// The prayer calculation is fully offline (adhan package + timezone
