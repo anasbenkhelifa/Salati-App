@@ -11,8 +11,9 @@ flutter run
 # Build release APK — arm64 split (~29MB). A plain `flutter build apk` ships
 # all 3 CPU ABIs in one ~74MB universal APK; each device needs only one.
 flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/debug-symbols
-# Play Store upload (Google delivers a ~25MB per-device slice):
-flutter build appbundle --release --obfuscate --split-debug-info=build/debug-symbols
+# Play Store upload (Google delivers a ~25MB per-device slice). SALATI_STORE=play
+# drops REQUEST_INSTALL_PACKAGES (Play forbids self-updating outside Play):
+SALATI_STORE=play flutter build appbundle --release --obfuscate --split-debug-info=build/debug-symbols
 
 # Lint / static analysis
 flutter analyze
@@ -92,14 +93,23 @@ All numbers shown in the UI must be passed through `westernDigits(string)` from 
 
 Prayer times are calculated **entirely offline** using the `adhan` Dart package. `PrayerTimesApiService` wraps it and returns `AlAdhanResponse` (the model uses "AlAdhan" naming as a historical artifact — there is no actual network API call). Results are cached in `SharedPreferences` via `PrayerTimesCacheService`.
 
-### Android foreground service
+- Prayers are computed as **UTC instants** and each one is converted to the location's timezone on its own (correct on DST-change days). `AlAdhanTimings` carries both display strings (`fajr` = "HH:mm" wall clock at the location) and absolute instants (`fajrMs`…`ishaMs`, `nextFajrMs`).
+- **Never parse "HH:mm" onto today** for logic. Use `PrayerSchedule` (`lib/data/services/prayer_schedule.dart`, or `PrayerTimesApiProvider.instance.schedule`) for next prayer / countdown / "has passed" — it handles Isha after midnight, DST and device-vs-location timezone.
+- Above 48° latitude an angle-based high-latitude rule is applied; polar day/night falls back to the nearest computable latitude.
+- `cached_prayer_times_by_date` holds ~180 days (from yesterday) built on a background isolate (`computePrayerTimesByDateInBackground`).
+- Country → method / Asr school defaults live in `PrayerMethodResolver`; they apply only while the user hasn't chosen manually (`isManualMethod`, `isManualMadhab`).
 
-`AdhanForegroundService.kt` is a fully autonomous Kotlin foreground service that:
-- Reads prayer times directly from `SharedPreferences` (same cache Flutter writes to)
-- Runs a live countdown notification independently of Flutter
-- Handles adhan audio playback with hardware button dismissal
+### Android native layer
 
-The Flutter side communicates with it via `ForegroundServiceBridge` (MethodChannel `com.example.adhan_app/foreground_service`). When modifying prayer time cache keys or formats, both sides must stay in sync.
+- `AdhanAlarmScheduler.scheduleUpcoming()` keeps ONE alarm per prayer armed for its next occurrence (chosen from yesterday/today/tomorrow instants), plus pre-adhan reminders, the midnight refresh and the dynamic-window alarm. It is idempotent — call it from every entry point. Alarms go through `setAlarmSafely()` (exact when permitted, inexact otherwise).
+- `AdhanForegroundService.kt` plays the adhan (FGS type `mediaPlayback` only while playing) and shows the live countdown (FGS type `specialUse`). The countdown is a system chronometer; the notification is re-posted only when its state changes.
+- `LiveNotification.kt` owns the countdown mode (`live_notification_mode`: 0 off, 1 always, 2 dynamic) natively, so it behaves the same with the app closed. Dart's `LiveNotificationProvider` only signals changes.
+- `NativePrefs` is the only way native code reads prefs: before the first unlock after a reboot (Direct Boot) it serves a device-protected mirror. Components marked `directBootAware` must not touch credential-encrypted storage directly.
+- `PrayerTimeNotifier` posts the one-shot "prayer time" notification (vibrate mode, late alarms, watch mirroring); `HijriText` and `TimeLabels` format native Hijri dates and times.
+
+The Flutter side communicates via MethodChannels (`ForegroundServiceBridge`, `AdhanAlarmService`). When modifying prayer time cache keys or formats, both sides must stay in sync (`flutter.` prefix; ints are stored as Long).
+
+Notification ids: 1001 countdown, 1002 adhan playing, 3001 Kahf, 3100+ pre-adhan, 4100–4114 journal nudges, 4201–4203 summaries, 4300+ prayer time, 4400–4499 push.
 
 ### Adding a new localization string
 
