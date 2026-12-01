@@ -48,7 +48,13 @@ class LivingBackground extends StatefulWidget {
     _publish(
       image == null
           ? null
-          : LivingBackdrop._(image.clone(), size, Offset.zero, () => 0, null),
+          : LivingBackdrop._(
+              image.clone(),
+              size,
+              Offset.zero,
+              () => 0,
+              () => null,
+            ),
     );
   }
 
@@ -90,7 +96,7 @@ class LivingBackdrop {
 
   /// Ambient phase (0..1) of the drift, read when painting.
   final double Function() _phase;
-  final PageController? _pageController;
+  final PageController? Function() _pageController;
 
   bool get isDisposed => _image == null;
 
@@ -102,7 +108,7 @@ class LivingBackdrop {
     final shift = _LivingBackgroundPainter.latticeImageOffset(
       size,
       _phase(),
-      _pageController,
+      _pageController(),
     );
     canvas.drawImage(
       image,
@@ -183,7 +189,8 @@ class _LivingBackgroundState extends State<LivingBackground>
       size,
       origin,
       () => _controller.value,
-      _reduceMotion ? null : widget.pageController,
+      // Read when painting: reduce motion may be toggled while it lives
+      () => !mounted || _reduceMotion ? null : widget.pageController,
     );
     _published = backdrop;
     LivingBackground._publish(backdrop);
