@@ -11,6 +11,10 @@ import 'package:adhan_app/presentation/screens/qibla_screen.dart';
 import 'package:adhan_app/presentation/screens/controls_screen.dart';
 import 'package:adhan_app/presentation/widgets/hijri_calendar_sheet.dart';
 import 'package:adhan_app/presentation/widgets/prayer_log_sheet.dart';
+import 'package:adhan_app/presentation/widgets/journal_calendar.dart';
+import 'package:adhan_app/data/services/prayer_log_service.dart';
+import 'package:adhan_app/core/localization/strings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:adhan_app/presentation/widgets/location_picker_sheet.dart';
 import 'package:adhan_app/domain/providers/qibla_provider.dart';
 import 'package:adhan_app/presentation/screens/settings_screen.dart';
@@ -181,6 +185,68 @@ void main() {
     await tester.tap(find.text('open'));
     await settle(tester);
     expect(find.byType(PrayerLogSheet), findsOneWidget);
+  });
+
+  // Journal month calendar: grid, legend and month totals
+  matrix('Prayer journal — month calendar', (tester, lang, size, scale) async {
+    await pumpUi(tester, opener(PrayerLogSheet.show),
+        lang: lang, size: size, textScale: scale);
+    await tester.tap(find.text('open'));
+    await settle(tester);
+    await tester.tap(find.text(tLang(lang, 'journalMonth')));
+    await settle(tester);
+    expect(find.byType(JournalMonthView), findsOneWidget);
+    final scroll = find.descendant(
+      of: find.byType(PrayerLogSheet),
+      matching: find.byType(Scrollable),
+    );
+    await tester.drag(scroll.last, const Offset(0, -2000));
+    await settle(tester);
+  });
+
+  // A day page with every voluntary prayer tracked (the most chips)
+  matrix('Journal day page', (tester, lang, size, scale) async {
+    await tester.runAsync(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+          PrayerLogService.trackedExtrasPref, PrayerLogService.extraGroups);
+    });
+    addTearDown(() => tester.runAsync(() async {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.remove(PrayerLogService.trackedExtrasPref);
+        }));
+    final n = DateTime.now();
+    await pumpUi(
+      tester,
+      opener((c) =>
+          JournalDaySheet.show(c, DateTime(n.year, n.month, n.day - 1))),
+      lang: lang,
+      size: size,
+      textScale: scale,
+    );
+    await tester.tap(find.text('open'));
+    await settle(tester);
+    expect(find.byType(JournalCheckChip), findsNWidgets(13));
+    final scroll = find.descendant(
+      of: find.byType(JournalDaySheet),
+      matching: find.byType(Scrollable),
+    );
+    await tester.drag(scroll.last, const Offset(0, -2000));
+    await settle(tester);
+  });
+
+  matrix('Journal voluntary prayers chooser', (tester, lang, size, scale) async {
+    await pumpUi(tester, opener(JournalExtrasSheet.show),
+        lang: lang, size: size, textScale: scale);
+    await tester.tap(find.text('open'));
+    await settle(tester);
+    expect(find.byType(JournalExtrasSheet), findsOneWidget);
+    final scroll = find.descendant(
+      of: find.byType(JournalExtrasSheet),
+      matching: find.byType(Scrollable),
+    );
+    await tester.drag(scroll.last, const Offset(0, -2000));
+    await settle(tester);
   });
 
   matrix('Location picker with keyboard', (tester, lang, size, scale) async {

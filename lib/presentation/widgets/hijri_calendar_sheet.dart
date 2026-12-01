@@ -10,6 +10,7 @@ import '../../core/localization/western_digits.dart';
 import '../../core/localization/app_locale_provider.dart';
 import '../../domain/providers/hijri_date_provider.dart';
 import 'app_sheet.dart';
+import 'calendar_parts.dart';
 import 'tap_target.dart';
 
 /// Full offline Hijri calendar: month grid with the Gregorian equivalent in
@@ -40,12 +41,6 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
   // bounds (1356–1500) so month-length lookups never touch the table edge.
   static const int _minYear = 1357;
   static const int _maxYear = 1499;
-
-  // Week starts on Sunday; Directionality flips the row for Arabic.
-  static const List<String> _weekdayKeys = [
-    'weekdaySun', 'weekdayMon', 'weekdayTue', 'weekdayWed',
-    'weekdayThu', 'weekdayFri', 'weekdaySat',
-  ];
 
   final HijriCalendar _converter = HijriCalendar();
 
@@ -162,7 +157,7 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
                   children: [
                     _monthNavigator(lang),
                     const SizedBox(height: 8),
-                    _weekdayHeader(lang),
+                    const CalendarWeekdayHeader(),
                     const SizedBox(height: 4),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -220,7 +215,6 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
   Color get _onGradient => AppTheme.currentOnAccentGradient;
 
   Widget _monthNavigator(String lang) {
-    final glow = AppTheme.currentActiveGlow;
     // The Row order flips in RTL, so the "back" buttons sit on the right
     // and must point right (outward). chevron_left/right mirror themselves
     // (matchTextDirection); the double arrows don't, so swap those by hand.
@@ -244,35 +238,8 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
 
     // 36dp visual, 48dp touch target (the row is 48dp tall so the
     // enlarged target fits inside it)
-    Widget navButton(IconData icon, String labelKey, VoidCallback onTap) {
-      final label = t(context, labelKey);
-      return TapTarget(
-        child: Semantics(
-          button: true,
-          label: label,
-          excludeSemantics: true,
-          onTap: onTap,
-          child: Tooltip(
-            message: label,
-            excludeFromSemantics: true,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onTap,
-              child: Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: AppTheme.inactiveBackground,
-                  borderRadius: BorderRadius.circular(11),
-                  border: Border.all(color: AppTheme.inactiveBorder),
-                ),
-                child: Icon(icon, color: glow, size: 19),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
+    Widget navButton(IconData icon, String labelKey, VoidCallback onTap) =>
+        CalendarNavButton(icon: icon, label: t(context, labelKey), onTap: onTap);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -319,41 +286,11 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
     );
   }
 
-  Widget _weekdayHeader(String lang) {
-    final labels = [for (final key in _weekdayKeys) t(context, key)];
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        children: labels.map((label) {
-          final isJumua = label == labels[5]; // Friday column
-          return Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    color: isJumua
-                        ? AppTheme.currentActiveGlow
-                        : AppTheme.currentTextSecondary.withValues(alpha: 0.7),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-          );
-        }).toList(),
-      ),
-    );
-  }
-
   Widget _monthGrid({required Key key}) {
     final daysInMonth = _daysInMonth(_viewYear, _viewMonth);
     final firstGreg = _gregorianFor(_viewYear, _viewMonth, 1);
     // Column index with the week starting on Sunday (DateTime: Mon=1..Sun=7)
-    final leadingBlanks = firstGreg.weekday % 7;
+    final leadingBlanks = calendarColumnOf(firstGreg);
 
     final cells = <Widget>[
       for (int i = 0; i < leadingBlanks; i++) const SizedBox(),

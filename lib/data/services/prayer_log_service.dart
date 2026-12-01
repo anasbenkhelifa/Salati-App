@@ -7,6 +7,12 @@ import 'prayer_times_api_service.dart';
 /// Local prayer journal: which prayers were marked as prayed, per day.
 /// Stored as 'prayer_log_yyyy-MM-dd' → {"fajr":true,...}. Fully offline,
 /// deliberately quiet — no notifications, no penalties.
+///
+/// The same per-day record can also hold voluntary prayers ([extraKeys]:
+/// the confirmed sunnah prayers, Duha, Qiyam al-layl, Witr). They are
+/// optional keys — present (true) only once done — so records written
+/// before they existed load unchanged, and every count, streak and
+/// "missed" rule below looks at the five obligatory [prayerKeys] only.
 class PrayerLogService {
   PrayerLogService._();
   static final PrayerLogService instance = PrayerLogService._();
@@ -14,6 +20,67 @@ class PrayerLogService {
   static const List<String> prayerKeys = [
     'fajr', 'dhuhr', 'asr', 'maghrib', 'isha',
   ];
+
+  /// The confirmed sunnah prayers (rawatib), in the day's order. Tracked
+  /// one by one, switched on and off together as the 'rawatib' group.
+  static const List<String> rawatibKeys = [
+    'sunnah_fajr',
+    'sunnah_dhuhr_before',
+    'sunnah_dhuhr_after',
+    'sunnah_maghrib',
+    'sunnah_isha',
+  ];
+
+  /// The obligatory prayer each sunnah belongs to (for "not yet" today).
+  static const Map<String, String> rawatibPrayer = {
+    'sunnah_fajr': 'fajr',
+    'sunnah_dhuhr_before': 'dhuhr',
+    'sunnah_dhuhr_after': 'dhuhr',
+    'sunnah_maghrib': 'maghrib',
+    'sunnah_isha': 'isha',
+  };
+
+  /// Every voluntary key a day record may hold, in display order.
+  static const List<String> extraKeys = [
+    ...rawatibKeys, 'duha', 'qiyam', 'witr',
+  ];
+
+  /// What the user can choose to track (the rawatib come as one group).
+  static const List<String> extraGroups = ['rawatib', 'duha', 'qiyam', 'witr'];
+
+  /// Tracked until the user chooses otherwise: the night prayers. Qiyam is
+  /// what people most want to keep an eye on and Witr goes with it; the
+  /// five rawatib (five more checks a day) and Duha are opt-in, so the
+  /// journal stays as light as before for anyone who doesn't want them.
+  static const Set<String> defaultTrackedExtras = {'qiyam', 'witr'};
+
+  static const String trackedExtrasPref = 'journal_tracked_extras';
+
+  /// Day-record keys of the tracked [groups], in display order.
+  static List<String> keysForGroups(Set<String> groups) => [
+        if (groups.contains('rawatib')) ...rawatibKeys,
+        for (final g in const ['duha', 'qiyam', 'witr'])
+          if (groups.contains(g)) g,
+      ];
+
+  /// The voluntary-prayer groups the user tracks.
+  Future<Set<String>> loadTrackedExtras() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getStringList(trackedExtrasPref);
+    if (saved == null) return {...defaultTrackedExtras};
+    return saved.where(extraGroups.contains).toSet();
+  }
+
+  Future<void> setExtraTracked(String group, bool tracked) async {
+    assert(extraGroups.contains(group));
+    final groups = await loadTrackedExtras();
+    tracked ? groups.add(group) : groups.remove(group);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      trackedExtrasPref,
+      [for (final g in extraGroups) if (groups.contains(g)) g],
+    );
+  }
 
   String _keyFor(DateTime day) =>
       'prayer_log_${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
@@ -36,6 +103,55 @@ class PrayerLogService {
     final current = await loadDay(day);
     current[prayerKey] = prayed;
     await prefs.setString(_keyFor(day), jsonEncode(current));
+  }
+
+  /// Marks a voluntary prayer ([extraKeys]) done or not. Undone removes the
+  /// key: a voluntary prayer is never "missed", it simply wasn't logged.
+  Future<void> setExtraDone(DateTime day, String extraKey, bool done) async {
+    assert(extraKeys.contains(extraKey));
+    final prefs = await SharedPreferences.getInstance();
+    final current = await loadDay(day);
+    if (done) {
+      current[extraKey] = true;
+    } else {
+      current.remove(extraKey);
+    }
+    if (current.isEmpty) {
+      await prefs.remove(_keyFor(day));
+    } else {
+      await prefs.setString(_keyFor(day), jsonEncode(current));
+    }
+  }
+
+  /// Every day of [month] in [year], day 1 first.
+  Future<List<Map<String, bool>>> loadMonth(int year, int month) async {
+    final days = DateTime(year, month + 1, 0).day;
+    return [
+      for (int d = 1; d <= days; d++) await loadDay(DateTime(year, month, d)),
+    ];
+  }
+
+  /// Obligatory prayers marked prayed in one day record (extras ignored).
+  static int prayedCount(Map<String, bool> day) =>
+      prayerKeys.where((k) => day[k] == true).length;
+
+  /// Totals for a list of day records (e.g. [loadMonth]).
+  static JournalMonthStats summarize(List<Map<String, bool>> days) {
+    var prayers = 0;
+    var completeDays = 0;
+    final extras = {for (final k in extraKeys) k: 0};
+    for (final day in days) {
+      prayers += prayedCount(day);
+      if (isDayComplete(day)) completeDays++;
+      for (final k in extraKeys) {
+        if (day[k] == true) extras[k] = extras[k]! + 1;
+      }
+    }
+    return JournalMonthStats(
+      prayers: prayers,
+      completeDays: completeDays,
+      extras: extras,
+    );
   }
 
   /// Last [days] days, oldest first (last element = today).
@@ -161,8 +277,8 @@ class PrayerLogService {
     final end = DateTime(now.year, now.month, now.day);
     int total = 0;
     while (!day.isAfter(end)) {
-      final log = await loadDay(day);
-      total += log.values.where((v) => v).length;
+      // Obligatory prayers only: voluntary ones have their own totals
+      total += prayedCount(await loadDay(day));
       day = DateTime(day.year, day.month, day.day + 1);
     }
     return total;
@@ -185,4 +301,27 @@ class PrayerLogService {
     }
     return streak;
   }
+}
+
+/// Quiet totals for a stretch of journal days.
+@immutable
+class JournalMonthStats {
+  const JournalMonthStats({
+    required this.prayers,
+    required this.completeDays,
+    required this.extras,
+  });
+
+  /// Obligatory prayers marked prayed.
+  final int prayers;
+
+  /// Days with all five obligatory prayers prayed.
+  final int completeDays;
+
+  /// Days each voluntary key ([PrayerLogService.extraKeys]) was done.
+  final Map<String, int> extras;
+
+  /// Sunnah (rawatib) prayers done, all five kinds together.
+  int get rawatib =>
+      PrayerLogService.rawatibKeys.fold(0, (sum, k) => sum + (extras[k] ?? 0));
 }
