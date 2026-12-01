@@ -26,7 +26,6 @@ class _QiblaScreenState extends State<QiblaScreen>
 
   // Alignment moment: ripple animation while locked on the Qibla
   late final AnimationController _pulseController;
-  late final Animation<double> _breath;
   bool _wasAligned = false;
 
   @override
@@ -36,9 +35,6 @@ class _QiblaScreenState extends State<QiblaScreen>
       vsync: this,
       duration: const Duration(milliseconds: 1600),
     );
-    // The edge glow breathes gently with the ripple (stays at 1 when the
-    // ripple is stopped, e.g. under reduce motion)
-    _breath = _pulseController.drive(const _BreathTween());
     _provider.addListener(_onProviderUpdate);
     // AppTheme colours are static getters: repaint on theme switches
     AppThemeProvider.instance.addListener(_onThemeChanged);
@@ -105,19 +101,10 @@ class _QiblaScreenState extends State<QiblaScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        _buildPage(context),
-        // Soft accent glow around the screen edges while locked onto the
-        // Qibla. Above the content but untouchable and invisible otherwise.
-        Positioned.fill(
-          child: QiblaEdgeGlow(
-            visible: _provider.showsAlignment,
-            breath: _breath,
-          ),
-        ),
-      ],
-    );
+    // The alignment edge glow is drawn by AppShell (QiblaAlignmentGlow)
+    // over the whole screen: this page is inset above the nav bar and
+    // capped at 600dp, so its own edges aren't the screen's.
+    return _buildPage(context);
   }
 
   Widget _buildPage(BuildContext context) {
@@ -630,6 +617,70 @@ class _QiblaScreenState extends State<QiblaScreen>
 /// layer; fading and breathing only change that layer's opacity. It never
 /// takes touches, and at opacity 0 it isn't painted at all. Reduce motion:
 /// it appears and disappears without fading or breathing.
+/// Screen-edge glow while the phone is locked onto the Qibla, for AppShell's
+/// full-screen layer. Listens to [QiblaProvider.showsAlignment] and breathes
+/// gently while visible (only then does its animation run).
+class QiblaAlignmentGlow extends StatefulWidget {
+  const QiblaAlignmentGlow({super.key});
+
+  @override
+  State<QiblaAlignmentGlow> createState() => _QiblaAlignmentGlowState();
+}
+
+class _QiblaAlignmentGlowState extends State<QiblaAlignmentGlow>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1600),
+  );
+  late final Animation<double> _breath = _pulse.drive(const _BreathTween());
+  QiblaProvider? _provider;
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _provider = QiblaProvider.instance;
+    _provider?.addListener(_onProvider);
+    _visible = _provider?.showsAlignment ?? false;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncPulse();
+  }
+
+  void _onProvider() {
+    final v = _provider?.showsAlignment ?? false;
+    if (v == _visible) return;
+    setState(() => _visible = v);
+    _syncPulse();
+  }
+
+  void _syncPulse() {
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_visible && !reduceMotion) {
+      if (!_pulse.isAnimating) _pulse.repeat();
+    } else {
+      _pulse
+        ..stop()
+        ..value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _provider?.removeListener(_onProvider);
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      QiblaEdgeGlow(visible: _visible, breath: _breath);
+}
+
 class QiblaEdgeGlow extends StatelessWidget {
   final bool visible;
 

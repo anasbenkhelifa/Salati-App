@@ -120,9 +120,12 @@ void main() {
     expect(_breathes(tester, breath), isTrue);
   });
 
-  testWidgets('stays off on the Qibla screen without a locked compass',
+  testWidgets('stays off without a locked compass',
       (tester) async {
-    await pumpUi(tester, const QiblaScreen());
+    await pumpUi(tester, const Stack(children: [
+      QiblaScreen(),
+      Positioned.fill(child: QiblaAlignmentGlow()),
+    ]));
     await settle(tester);
     expect(QiblaProvider.instance!.showsAlignment, isFalse);
     expect(_opacity(tester), 0);

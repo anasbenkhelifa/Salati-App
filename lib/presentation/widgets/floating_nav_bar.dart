@@ -139,6 +139,7 @@ class FloatingNavBarState extends State<FloatingNavBar>
   @override
   void initState() {
     super.initState();
+    AppTourService.running.addListener(_onTourChanged);
     _fromIndex = _toIndex = widget.currentIndex.toDouble();
     _fallback =
         AnimationController(vsync: this, duration: AppMotion.normal)
@@ -184,8 +185,20 @@ class FloatingNavBarState extends State<FloatingNavBar>
     }
   }
 
+  /// The tour can start while a finger is on the bar: release the lens.
+  void _onTourChanged() {
+    if (AppTourService.running.value) _onDragEnd(navigate: false);
+  }
+
+  @override
+  void deactivate() {
+    _onDragEnd(navigate: false);
+    super.deactivate();
+  }
+
   @override
   void dispose() {
+    AppTourService.running.removeListener(_onTourChanged);
     widget.pageController?.removeListener(_onSourceChanged);
     _ticker.dispose();
     _fallback.dispose();
@@ -303,6 +316,8 @@ class FloatingNavBarState extends State<FloatingNavBar>
       (dx / itemWidth - 0.5).clamp(0.0, _itemCount - 1.0);
 
   void _onDragStart(DragStartDetails d, double itemWidth) {
+    // The tour drives the pages itself
+    if (AppTourService.running.value) return;
     _dragPos = _indexAt(d.localPosition.dx, itemWidth);
     _setSwell(1);
     _onSourceChanged();
@@ -317,12 +332,15 @@ class FloatingNavBarState extends State<FloatingNavBar>
     _onSourceChanged();
   }
 
-  void _onDragEnd() {
+  void _onDragEnd({bool navigate = true}) {
     final pos = _dragPos;
     if (pos == null) return;
     _dragPos = null;
     _setSwell(0);
-    final index = pos.round();
+    // The tour started mid-drag: let go without changing page
+    final index = navigate && !AppTourService.running.value
+        ? pos.round()
+        : widget.currentIndex;
     if (_reduceMotion) {
       _handoff.value = 1;
     } else {
@@ -412,31 +430,18 @@ class FloatingNavBarState extends State<FloatingNavBar>
                                 ),
                               ),
                             ),
-                            ValueListenableBuilder<bool>(
-                              valueListenable: AppTourService.running,
-                              builder:
-                                  (context, tourRunning, row) =>
-                                      GestureDetector(
-                                        behavior: HitTestBehavior.translucent,
-                                        // The tour drives the pages itself
-                                        onHorizontalDragStart:
-                                            tourRunning
-                                                ? null
-                                                : (d) =>
-                                                    _onDragStart(d, itemWidth),
-                                        onHorizontalDragUpdate:
-                                            tourRunning
-                                                ? null
-                                                : (d) =>
-                                                    _onDragUpdate(d, itemWidth),
-                                        onHorizontalDragEnd:
-                                            tourRunning
-                                                ? null
-                                                : (_) => _onDragEnd(),
-                                        onHorizontalDragCancel:
-                                            tourRunning ? null : _onDragEnd,
-                                        child: row,
-                                      ),
+                            // Always attached (a recognizer removed
+                            // mid-drag would never report the end and
+                            // leave the lens stuck); the tour is checked
+                            // inside the callbacks instead.
+                            GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onHorizontalDragStart:
+                                  (d) => _onDragStart(d, itemWidth),
+                              onHorizontalDragUpdate:
+                                  (d) => _onDragUpdate(d, itemWidth),
+                              onHorizontalDragEnd: (_) => _onDragEnd(),
+                              onHorizontalDragCancel: _onDragEnd,
                               child: Row(
                                 children: List.generate(
                                   _itemCount,
@@ -476,6 +481,9 @@ class FloatingNavBarState extends State<FloatingNavBar>
         child: Tooltip(
           message: label,
           excludeFromSemantics: true,
+          // No long-press tooltip: holding the bar then sliding is the
+          // gesture that grabs the lens (the label is in Semantics)
+          triggerMode: TooltipTriggerMode.manual,
           child: InkWell(
             onTap: () => widget.onTap(index),
             borderRadius: BorderRadius.circular(16),

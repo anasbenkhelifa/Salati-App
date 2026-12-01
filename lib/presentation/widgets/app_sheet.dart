@@ -92,7 +92,10 @@ class AppSheet extends StatelessWidget {
                   backdrop: backdrop!,
                   // Re-align while the sheet slides in/out or is dragged
                   repaint: ModalRoute.of(context)?.animation,
-                  child: content!,
+                  // Own layer: a repaint of the content (each tasbih tap,
+                  // a loader) must not re-run the frost, which would show
+                  // the drifting pattern at a new phase (a visible jump)
+                  child: RepaintBoundary(child: content!),
                 );
               }
               // Fallback (first frame, Special theme, tests): solid sheet
@@ -147,6 +150,7 @@ class SheetFrost {
   static bool usable(LivingBackdrop? backdrop) =>
       backdrop != null &&
       !backdrop.isDisposed &&
+      backdrop.isOnScreen &&
       AppTheme.currentBackgroundImage == null;
 
   /// Every colour the frosted surface can show in the current theme: each

@@ -44,7 +44,11 @@ class LivingBackground extends StatefulWidget {
   /// Publishes a backdrop built from [image] (cloned), or withdraws it when
   /// null — a test can't mount the real background and await its bake.
   @visibleForTesting
-  static void debugPublishBackdrop(ui.Image? image, Size size) {
+  static void debugPublishBackdrop(
+    ui.Image? image,
+    Size size, {
+    bool onScreen = true,
+  }) {
     _publish(
       image == null
           ? null
@@ -54,6 +58,7 @@ class LivingBackground extends StatefulWidget {
               Offset.zero,
               () => 0,
               () => null,
+              () => onScreen,
             ),
     );
   }
@@ -83,8 +88,9 @@ class LivingBackdrop {
     this.size,
     this.origin,
     this._phase,
-    this._pageController,
-  );
+    this._pageController, [
+    this._onScreen,
+  ]);
 
   ui.Image? _image;
 
@@ -97,8 +103,14 @@ class LivingBackdrop {
   /// Ambient phase (0..1) of the drift, read when painting.
   final double Function() _phase;
   final PageController? Function() _pageController;
+  final bool Function()? _onScreen;
 
   bool get isDisposed => _image == null;
+
+  /// Whether the background is actually on screen. A page pushed over the
+  /// app shell (Controls, Reliability…) hides it: a sheet opened there must
+  /// not show rosettes that page doesn't have.
+  bool get isOnScreen => _onScreen?.call() ?? true;
 
   /// Paints the pattern so it lines up with the live background, onto a
   /// canvas where global (0, 0) sits at [screenOrigin].
@@ -148,9 +160,14 @@ class _LivingBackgroundState extends State<LivingBackground>
     AppThemeProvider.instance.addListener(_onThemeChanged);
   }
 
+  /// On/offstage (a page pushed over the shell mutes its tickers). Cached
+  /// here because the backdrop reads it while a sheet paints.
+  ValueListenable<bool>? _tickerMode;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _tickerMode = TickerMode.getNotifier(context);
     // Reduce motion (system "Remove animations"): freeze the drift and the
     // swipe parallax; the auroras and rosettes stay, just still.
     final reduce = MediaQuery.disableAnimationsOf(context);
@@ -191,6 +208,8 @@ class _LivingBackgroundState extends State<LivingBackground>
       () => _controller.value,
       // Read when painting: reduce motion may be toggled while it lives
       () => !mounted || _reduceMotion ? null : widget.pageController,
+      // Offstage under a pushed page = tickers muted for this subtree
+      () => mounted && (_tickerMode?.value ?? true),
     );
     _published = backdrop;
     LivingBackground._publish(backdrop);

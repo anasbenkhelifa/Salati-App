@@ -503,6 +503,10 @@ class _AppShellState extends State<AppShell> {
                       ),
                     ),
                   ),
+                  // Qibla alignment: soft glow around the real screen
+                  // edges (the pages are inset and width-capped)
+                  const Positioned.fill(child: QiblaAlignmentGlow()),
+
                   // Floating nav bar - its lens follows the PageView's
                   // live scroll position
                   FloatingNavBar(

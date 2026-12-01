@@ -147,5 +147,18 @@ void main() {
       await settle(tester);
       expect(find.byType(FrostedSheetSurface), findsNothing);
     });
+
+    testWidgets('a sheet over a pushed page (background hidden) stays solid',
+        (tester) async {
+      image = (await tester.runAsync(
+        () => createTestImage(width: 1160, height: 1440),
+      ))!;
+      LivingBackground.debugPublishBackdrop(image, const Size(360, 640),
+          onScreen: false);
+      await pumpUi(tester, _opener());
+      await tester.tap(find.text('open'));
+      await settle(tester);
+      expect(find.byType(FrostedSheetSurface), findsNothing);
+    });
   });
 }

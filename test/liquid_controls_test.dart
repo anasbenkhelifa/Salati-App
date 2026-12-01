@@ -4,6 +4,8 @@
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:adhan_app/core/theme/app_theme.dart';
+import 'package:adhan_app/core/theme/app_theme_provider.dart';
 
 import 'package:adhan_app/core/tour/app_tour_service.dart';
 import 'package:adhan_app/presentation/widgets/app_option_tile.dart';
@@ -44,6 +46,17 @@ class _SwitchHostState extends State<_SwitchHost> {
 }
 
 void main() {
+  test('Light: the off switch reaches 3:1 (knob and track vs white)', () async {
+    await AppThemeProvider.instance.setTheme(AppThemeMode.light);
+    double ratio(Color a, Color b) {
+      final la = a.computeLuminance(), lb = b.computeLuminance();
+      final hi = la > lb ? la : lb, lo = la > lb ? lb : la;
+      return (hi + 0.05) / (lo + 0.05);
+    }
+    expect(ratio(const Color(0xFFFFFFFF), AppTheme.currentSwitchOffTrack),
+        greaterThanOrEqualTo(3.0));
+  });
+
   setUpAll(setUpUiHarness);
 
   group('LiquidSwitch', () {
@@ -488,6 +501,40 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(taps, isEmpty);
+    });
+
+    testWidgets('tour starting mid-drag releases the lens; nothing ticks', (
+      tester,
+    ) async {
+      final (_, taps) = await pumpBar(tester);
+      addTearDown(() => AppTourService.running.value = false);
+      final gesture = await tester.startGesture(
+          tester.getCenter(find.bySemanticsLabel('Home')));
+      await gesture.moveBy(const Offset(20, 0));
+      await gesture.moveBy(const Offset(60, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      AppTourService.running.value = true;
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(taps, isEmpty);
+      expect(bar(tester).lensPosition, closeTo(1, 1e-6));
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('press, hold, then slide still drags the lens', (
+      tester,
+    ) async {
+      final (_, taps) = await pumpBar(tester);
+      final gesture = await tester.startGesture(
+          tester.getCenter(find.bySemanticsLabel('Home')));
+      await tester.pump(const Duration(milliseconds: 700)); // a long hold
+      await gesture.moveBy(const Offset(20, 0));
+      await gesture.moveTo(tester.getCenter(find.bySemanticsLabel('Settings')));
+      await tester.pump(const Duration(milliseconds: 16));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(taps, [3]);
     });
   });
 }

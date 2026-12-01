@@ -389,8 +389,10 @@ class AppTheme {
   static Color get currentSwitchOffThumb => isLightMode
       ? const Color(0xFF9E9E9E)
       : Colors.white.withValues(alpha: 0.6);
+  // Light: a mid grey, so the white knob and the track itself both reach
+  // 3:1 against white (WCAG 1.4.11 non-text contrast)
   static Color get currentSwitchOffTrack => isLightMode
-      ? const Color(0xFFE0E0E0)
+      ? const Color(0xFF8A8A8E)
       : Colors.white.withValues(alpha: 0.2);
 
   // ========== LIQUID GLASS (lenses, knobs, segmented tracks) ==========
