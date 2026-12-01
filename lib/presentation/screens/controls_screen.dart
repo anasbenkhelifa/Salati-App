@@ -25,6 +25,9 @@ import '../../data/services/prayer_method_resolver.dart';
 import '../../domain/providers/hijri_date_provider.dart';
 import '../widgets/calculation_options_sheets.dart';
 import '../widgets/reliability_banner.dart';
+import 'dart:io' show Platform;
+import 'package:device_info_plus/device_info_plus.dart';
+import '../../data/services/foreground_service_bridge.dart';
 import 'reliability_screen.dart';
 
 /// Controls screen with full-screen notification, compass haptics, and theme settings
@@ -44,6 +47,8 @@ class _ControlsScreenState extends State<ControlsScreen> {
   // Live Notification Mode
   // 0: Disabled, 1: Static, 2: Dynamic
   int _liveNotifMode = 1;
+  bool _liveUpdateEnabled = false;
+  bool _supportsLiveUpdates = false;
 
   @override
   void initState() {
@@ -82,8 +87,77 @@ class _ControlsScreenState extends State<ControlsScreen> {
         _preAdhanEnabled = prefs.getBool('pre_adhan_enabled') ?? true;
         _journalEnabled = prefs.getBool('prayer_journal_enabled') ?? true;
         _liveNotifMode = prefs.getInt('live_notification_mode') ?? 1;
+        _liveUpdateEnabled = prefs.getBool('live_update_enabled') ?? false;
       });
     }
+    // Live Updates exist from Android 16 (API 36)
+    try {
+      if (Platform.isAndroid) {
+        final info = await DeviceInfoPlugin().androidInfo;
+        if (mounted && info.version.sdkInt >= 36) {
+          setState(() => _supportsLiveUpdates = true);
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _showWatchTips(BuildContext context) {
+    HapticFeedback.lightImpact();
+    Widget section(BuildContext c, String title, String body) => Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                t(c, title),
+                style: TextStyle(
+                  color: AppTheme.currentTextPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                t(c, body),
+                style: TextStyle(
+                  color: AppTheme.currentTextSecondary,
+                  fontSize: 13,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
+        );
+    AppSheet.show(
+      context,
+      builder: (sheetContext) => AppSheet(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SheetHandle(),
+            SheetHeader(
+              icon: Icons.watch_outlined,
+              title: t(sheetContext, 'watchTipsTitle'),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    section(sheetContext, 'watchTipsHow', 'watchTipsHowDesc'),
+                    section(sheetContext, 'watchTipsNothing', 'watchTipsNothingDesc'),
+                    section(sheetContext, 'watchTipsSamsung', 'watchTipsSamsungDesc'),
+                    section(sheetContext, 'watchTipsWearOs', 'watchTipsWearOsDesc'),
+                    section(sheetContext, 'watchTipsOther', 'watchTipsOtherDesc'),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _onProviderChange() {
@@ -199,6 +273,38 @@ class _ControlsScreenState extends State<ControlsScreen> {
                           title: t(context, 'liveNotificationMode'),
                           subtitle: _getLiveNotifModeString(context),
                           onTap: _showLiveNotifModeSelector,
+                        ),
+                        const SizedBox(height: 12),
+                        // Android 16+ Live Update (status-bar chip / Now Bar)
+                        if (_supportsLiveUpdates) ...[
+                          AppOptionTile.toggle(
+                            icon: Icons.timelapse_outlined,
+                            title: t(context, 'liveUpdate'),
+                            subtitle: t(
+                              context,
+                              _liveNotifMode == 0
+                                  ? 'liveUpdateNeedsCountdown'
+                                  : 'liveUpdateDesc',
+                            ),
+                            value: _liveUpdateEnabled,
+                            onChanged: (val) async {
+                              HapticFeedback.selectionClick();
+                              setState(() => _liveUpdateEnabled = val);
+                              final prefs =
+                                  await SharedPreferences.getInstance();
+                              await prefs.setBool('live_update_enabled', val);
+                              await ForegroundServiceBridge
+                                  .refreshNotification();
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                        // Smartwatch notification tips
+                        AppOptionTile.navigation(
+                          icon: Icons.watch_outlined,
+                          title: t(context, 'watchTipsTitle'),
+                          subtitle: t(context, 'watchTipsSubtitle'),
+                          onTap: () => _showWatchTips(context),
                         ),
                         const SizedBox(height: 12),
                         // Theme picker

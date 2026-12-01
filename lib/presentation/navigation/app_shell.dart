@@ -24,6 +24,9 @@ import '../../services/update_service.dart';
 import '../../widgets/update_dialog.dart';
 import '../widgets/rate_app_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:async';
+import '../../data/services/launch_navigation_service.dart';
+import '../screens/reliability_screen.dart';
 import '../../core/localization/app_locale_provider.dart';
 
 /// Main app shell with floating bottom navigation and swipe navigation
@@ -79,6 +82,28 @@ class _AppShellState extends State<AppShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _tryTriggerTourAndRatingPrompt();
     });
+    // Launcher shortcuts: the page asked for at cold start, and later ones
+    _launchSub = LaunchNavigationService.instance.requests.listen(_openLaunchPage);
+    LaunchNavigationService.instance.initialPage().then((page) {
+      if (page != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _openLaunchPage(page));
+      }
+    });
+  }
+
+  StreamSubscription<LaunchPage>? _launchSub;
+
+  /// Open the page a launcher shortcut asked for (never during the tour).
+  void _openLaunchPage(LaunchPage page) {
+    if (!mounted || AppTourService.isRunning) return;
+    switch (page) {
+      case LaunchPage.qibla:
+        _pageController.jumpToPage(0);
+      case LaunchPage.times:
+        _pageController.jumpToPage(2);
+      case LaunchPage.reliability:
+        ReliabilityScreen.open(context);
+    }
   }
 
   /// Warm the auroras during Ramadan (amber) and Eid (festive gold).
@@ -110,6 +135,7 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    _launchSub?.cancel();
     _pageController.dispose();
     AppShell.activePageController = null;
     AppShell.activeContext = null;
