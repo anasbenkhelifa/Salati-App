@@ -100,6 +100,27 @@ gitignored and not included. Generate your own upload key
 ([Android docs](https://developer.android.com/studio/publish/app-signing)) to build a
 release APK/AAB.
 
+### ⌚ Wear OS companion (`wear/`)
+
+A standalone Wear OS 3+ app (Today screen, settings, "Next prayer" complication,
+tile, optional alerts) lives in `wear/`. It is a separate Gradle build, not part
+of `android/`, so it never affects the Flutter build. It calculates prayer times
+offline with the same method parameters as the phone. Build and install
+(JDK 17+, Android SDK platform 36):
+
+```bash
+cd wear
+gradle wrapper --gradle-version 8.14.3   # once: the wrapper jar is not committed
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+adb -s <watch> install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:bundleRelease             # Play: upload as a Wear OS form-factor release
+```
+
+It uses the phone's applicationId (`app.salati.prayer`), so Play ships it in the
+same listing: upload the AAB as a **Wear OS form-factor release** (dedicated Wear
+OS track). See [wear/README.md](wear/README.md) for details, known differences from
+the phone and what has been verified.
+
 ---
 
 ## 🌙 Credits

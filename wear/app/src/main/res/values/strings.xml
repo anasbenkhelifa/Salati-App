@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Salati</string>
+
+    <!-- Prayer names -->
+    <string name="fajr">Fajr</string>
+    <string name="sunrise">Sunrise</string>
+    <string name="dhuhr">Dhuhr</string>
+    <string name="asr">Asr</string>
+    <string name="maghrib">Maghrib</string>
+    <string name="isha">Isha</string>
+
+    <!-- Today -->
+    <string name="in_time">in %1$s</string>
+    <string name="no_location_title">Location needed to calculate prayer times</string>
+    <string name="set_location">Set location</string>
+    <string name="settings">Settings</string>
+
+    <!-- Settings -->
+    <string name="location">Location</string>
+    <string name="location_not_set">Not set</string>
+    <string name="location_updating">Updating…</string>
+    <string name="location_no_fix">No location fix, keeping the last one</string>
+    <string name="location_permission_denied">Location permission denied</string>
+    <string name="location_note">Uses the watch\'s location, or your phone\'s when the watch has no GPS. The last good location is kept when no new fix is available.</string>
+    <string name="calculation_method">Calculation method</string>
+    <string name="asr_school">Asr calculation</string>
+    <string name="asr_standard">Standard (Shafi\'i, Maliki, Hanbali)</string>
+    <string name="asr_hanafi">Hanafi</string>
+    <string name="prayer_alerts">Prayer time alerts</string>
+    <string name="prayer_alerts_hint">Your phone already alerts and its notifications reach the watch</string>
+    <string name="allow_exact_alarms">Allow exact alarms</string>
+    <string name="notifications_denied">Notification permission denied</string>
+    <string name="time_format_note">12/24-hour format follows the watch settings.</string>
+
+    <!-- Methods (same names as the phone app) -->
+    <string name="method_mwl">Muslim World League</string>
+    <string name="method_isna">ISNA (North America)</string>
+    <string name="method_egypt">Egyptian General Authority</string>
+    <string name="method_umm_al_qura">Umm Al-Qura University</string>
+    <string name="method_karachi">University of Karachi</string>
+    <string name="method_dubai">Dubai (UAE)</string>
+    <string name="method_qatar">Qatar</string>
+    <string name="method_kuwait">Kuwait</string>
+    <string name="method_singapore">Singapore</string>
+    <string name="method_tehran">Tehran</string>
+    <string name="method_turkey">Turkey (Diyanet)</string>
+    <string name="method_algeria">Algeria (Ministry of Religious Affairs)</string>
+    <string name="method_france">France (UOIF, 12°)</string>
+    <string name="method_jakim">JAKIM (Malaysia)</string>
+    <string name="method_tunisia">Tunisia (Ministry of Religious Affairs)</string>
+    <string name="method_jordan">Jordan (Ministry of Awqaf)</string>
+    <string name="method_morocco">Morocco (Ministry of Habous)</string>
+
+    <!-- Complication / tile / alerts -->
+    <string name="complication_label">Next prayer</string>
+    <string name="complication_no_location">Open Salati on the watch to set the location</string>
+    <string name="next_prayer_at">%1$s at %2$s</string>
+    <string name="tile_label">Prayer times</string>
+    <string name="tile_description">Today\'s prayer times and the next prayer</string>
+    <string name="tile_in">in %1$s</string>
+    <string name="tile_at">at %1$s</string>
+    <string name="tile_no_location">Tap to set your location in Salati</string>
+    <string name="alerts_channel">Prayer times</string>
+    <string name="alert_title">Time for %1$s</string>
+</resources>

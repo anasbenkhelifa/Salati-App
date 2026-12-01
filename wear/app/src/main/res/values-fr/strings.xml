@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Prayer names -->
+    <string name="fajr">Fajr</string>
+    <string name="sunrise">Lever du soleil</string>
+    <string name="dhuhr">Dhuhr</string>
+    <string name="asr">Asr</string>
+    <string name="maghrib">Maghrib</string>
+    <string name="isha">Isha</string>
+
+    <!-- Today -->
+    <string name="in_time">dans %1$s</string>
+    <string name="no_location_title">Emplacement requis pour calculer les horaires de prière</string>
+    <string name="set_location">Définir l’emplacement</string>
+    <string name="settings">Paramètres</string>
+
+    <!-- Settings -->
+    <string name="location">Emplacement</string>
+    <string name="location_not_set">Non défini</string>
+    <string name="location_updating">Mise à jour…</string>
+    <string name="location_no_fix">Position introuvable, la dernière est conservée</string>
+    <string name="location_permission_denied">Autorisation de localisation refusée</string>
+    <string name="location_note">Utilise la position de la montre, ou celle du téléphone si la montre n’a pas de GPS. La dernière position valide est conservée faute de nouvelle position.</string>
+    <string name="calculation_method">Méthode de calcul</string>
+    <string name="asr_school">Calcul de l’Asr</string>
+    <string name="asr_standard">Standard (chaféite, malékite, hanbalite)</string>
+    <string name="asr_hanafi">Hanafite</string>
+    <string name="prayer_alerts">Alertes des prières</string>
+    <string name="prayer_alerts_hint">Votre téléphone alerte déjà et ses notifications arrivent sur la montre</string>
+    <string name="allow_exact_alarms">Autoriser les alarmes exactes</string>
+    <string name="notifications_denied">Autorisation des notifications refusée</string>
+    <string name="time_format_note">Le format 12/24 h suit les réglages de la montre.</string>
+
+    <!-- Methods (same names as the phone app) -->
+    <string name="method_mwl">Ligue islamique mondiale</string>
+    <string name="method_isna">ISNA (Amérique du Nord)</string>
+    <string name="method_egypt">Autorité générale égyptienne</string>
+    <string name="method_umm_al_qura">Université Umm al-Qura</string>
+    <string name="method_karachi">Université de Karachi</string>
+    <string name="method_dubai">Dubaï (EAU)</string>
+    <string name="method_qatar">Qatar</string>
+    <string name="method_kuwait">Koweït</string>
+    <string name="method_singapore">Singapour</string>
+    <string name="method_tehran">Téhéran</string>
+    <string name="method_turkey">Turquie (Diyanet)</string>
+    <string name="method_algeria">Algérie (ministère des Affaires religieuses)</string>
+    <string name="method_france">France (UOIF, 12°)</string>
+    <string name="method_jakim">JAKIM (Malaisie)</string>
+    <string name="method_tunisia">Tunisie (ministère des Affaires religieuses)</string>
+    <string name="method_jordan">Jordanie (ministère des Awqaf)</string>
+    <string name="method_morocco">Maroc (ministère des Habous)</string>
+
+    <!-- Complication / tile / alerts -->
+    <string name="complication_label">Prochaine prière</string>
+    <string name="complication_no_location">Ouvrez Salati sur la montre pour définir l’emplacement</string>
+    <string name="next_prayer_at">%1$s à %2$s</string>
+    <string name="tile_label">Horaires de prière</string>
+    <string name="tile_description">Les prières du jour et la prochaine prière</string>
+    <string name="tile_in">dans %1$s</string>
+    <string name="tile_at">à %1$s</string>
+    <string name="tile_no_location">Touchez pour définir votre emplacement dans Salati</string>
+    <string name="alerts_channel">Horaires de prière</string>
+    <string name="alert_title">C’est l’heure de la prière : %1$s</string>
+</resources>

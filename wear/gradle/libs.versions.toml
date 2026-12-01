@@ -1,0 +1,43 @@
+# Pinned to stable releases that build with compileSdk 36 and AGP 8.x
+# (Compose 1.12+ / Wear Compose 1.7+ need compileSdk 37 and AGP 9.2).
+[versions]
+agp = "8.13.2"
+kotlin = "2.2.21"
+adhan = "1.2.1"
+wearCompose = "1.5.6"
+activityCompose = "1.11.0"
+androidxCore = "1.17.0"
+wearTiles = "1.5.0"
+wearProtolayout = "1.3.0"
+wearWatchface = "1.2.1"
+playServicesLocation = "21.3.0"
+kotlinxCoroutines = "1.10.2"
+junit = "4.13.2"
+icu4j = "76.1"
+
+[libraries]
+# Same algorithm as the phone's Dart package:adhan (Java port, Maven Central)
+adhan = { module = "com.batoulapps.adhan:adhan", version.ref = "adhan" }
+
+wear-compose-material = { module = "androidx.wear.compose:compose-material", version.ref = "wearCompose" }
+wear-compose-foundation = { module = "androidx.wear.compose:compose-foundation", version.ref = "wearCompose" }
+wear-compose-navigation = { module = "androidx.wear.compose:compose-navigation", version.ref = "wearCompose" }
+activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
+androidx-core = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
+
+wear-tiles = { module = "androidx.wear.tiles:tiles", version.ref = "wearTiles" }
+wear-protolayout = { module = "androidx.wear.protolayout:protolayout", version.ref = "wearProtolayout" }
+wear-protolayout-expression = { module = "androidx.wear.protolayout:protolayout-expression", version.ref = "wearProtolayout" }
+wear-complications-data-source = { module = "androidx.wear.watchface:watchface-complications-data-source", version.ref = "wearWatchface" }
+
+play-services-location = { module = "com.google.android.gms:play-services-location", version.ref = "playServicesLocation" }
+
+junit = { module = "junit:junit", version.ref = "junit" }
+# ICU4J: same Umm al-Qura calendar API as android.icu, for JVM unit tests
+icu4j = { module = "com.ibm.icu:icu4j", version.ref = "icu4j" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

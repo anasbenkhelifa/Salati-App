@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tile picker preview: a round screen with a highlighted header and five rows. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="192dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path
+        android:fillColor="#000000"
+        android:pathData="M96,0 A96,96 0 1,1 95.99,0 Z" />
+    <!-- Next prayer + countdown -->
+    <path android:fillColor="#E3B65C" android:pathData="M74,38 h44 v8 h-44 z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M80,52 h32 v5 h-32 z" />
+    <!-- Five rows (the third one emphasized) -->
+    <path android:fillColor="#8E9299" android:pathData="M40,72 h40 v7 h-40 z M126,72 h26 v7 h-26 z" />
+    <path android:fillColor="#8E9299" android:pathData="M40,90 h40 v7 h-40 z M126,90 h26 v7 h-26 z" />
+    <path android:fillColor="#E3B65C" android:pathData="M40,108 h40 v7 h-40 z M126,108 h26 v7 h-26 z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M40,126 h40 v7 h-40 z M126,126 h26 v7 h-26 z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M40,144 h40 v7 h-40 z M126,144 h26 v7 h-26 z" />
+</vector>
