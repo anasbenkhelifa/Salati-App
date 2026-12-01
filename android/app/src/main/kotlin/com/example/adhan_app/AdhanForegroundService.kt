@@ -1,5 +1,6 @@
 package com.example.adhan_app
 
+import android.widget.RemoteViews
 import android.app.*
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -64,7 +65,11 @@ class AdhanForegroundService : Service() {
         // Grace window: 30 minutes after prayer
         const val GRACE_WINDOW_MINUTES = 30
         // Warning: last 20 minutes before prayer
-        const val WARNING_MINUTES = 20
+        // Countdown turns red from 45 min before a prayer until 15 min after
+        // it (as in 3.0.2)
+        const val WARNING_MINUTES = 45
+        const val POST_PRAYER_WARNING_MINUTES = 15
+        const val WARNING_COLOR = 0xFFE53935.toInt()
         // State-change check interval for the live notification
         const val TICK_MS = 15_000L
         private const val KEY_SAVED_ALARM_VOLUME = "saved_alarm_volume"
@@ -1188,8 +1193,16 @@ class AdhanForegroundService : Service() {
         val promoted: Boolean = false,
         val lang: String = "en",
         /** False on phones whose locale draws non-Latin digits: the
-         *  countdown is then in [body] (see DigitStyle), not a chronometer. */
-        val useChronometer: Boolean = true
+         *  countdown is then text (see DigitStyle), not a chronometer. */
+        val useChronometer: Boolean = true,
+        /** Parts of the countdown row (null: plain template, e.g. setup). */
+        val prayerName: String? = null,
+        val prayerTime: String = "",
+        /** Text-mode countdown ("-1:05"), when [useChronometer] is false. */
+        val countdownText: String = "",
+        /** " • adhan muted" and similar, shown after the countdown. */
+        val extra: String = "",
+        val isWarning: Boolean = false
     )
 
     /**
@@ -1222,6 +1235,7 @@ class AdhanForegroundService : Service() {
         val status = computePrayerStatus(now, lang, occurrences)
         // Body: prayer name + time (the countdown is the chronometer)
         var body = "${status.prayerName} ${status.prayerTime}"
+        val bodyBase = body
         // During the grace window the body names the PREVIOUS prayer
         if (!status.isGrace && NextAdhanTileService.isNextMuted(this)) {
             body += when (lang) {
@@ -1243,15 +1257,18 @@ class AdhanForegroundService : Service() {
         // (Arabic-Indic on e.g. ar-EG); the app always shows 0-9. Write the
         // countdown into the text instead: it changes once a minute, so the
         // ticker re-posts it then (it is part of the state key).
+        val extra = body.removePrefix(bodyBase)
         val anchor = status.anchorMillis
         val useChronometer = anchor == null || DigitStyle.systemUsesWesternDigits()
         textTimerAnchor = if (useChronometer) null else anchor
         textTimerCountsUp = status.isGrace
+        var countdownText = ""
         if (!useChronometer && anchor != null) {
-            body += " • " + DigitStyle.countdownText(
+            countdownText = DigitStyle.countdownText(
                 if (status.isGrace) now - anchor else anchor - now,
                 countUp = status.isGrace
             )
+            body += " • $countdownText"
         }
         val promoted = LiveUpdate.shouldPromote(this, status.anchorMillis, status.isGrace, now)
         return LiveContent(
@@ -1259,10 +1276,15 @@ class AdhanForegroundService : Service() {
             body = body,
             whenMillis = status.anchorMillis,
             countDown = !status.isGrace,
-            stateKey = "$title|$body|${status.anchorMillis}|${status.isGrace}|$promoted",
+            stateKey = "$title|$body|${status.anchorMillis}|${status.isGrace}|$promoted|${status.isWarning}",
             promoted = promoted,
             lang = lang,
-            useChronometer = useChronometer
+            useChronometer = useChronometer,
+            prayerName = status.prayerName,
+            prayerTime = status.prayerTime,
+            countdownText = countdownText,
+            extra = extra,
+            isWarning = status.isWarning
         )
     }
 
@@ -1312,7 +1334,7 @@ class AdhanForegroundService : Service() {
                     prayerTime = formatPrayerTime(lastLabel, isArabic),
                     countdown = formatDuration(elapsed, isPositive = true),
                     isGrace = true,
-                    isWarning = false,
+                    isWarning = elapsed < POST_PRAYER_WARNING_MINUTES * 60_000L,
                     anchorMillis = lastEpoch
                 )
             }
@@ -1391,9 +1413,48 @@ class AdhanForegroundService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
 
         val anchor = content.whenMillis
-        if (anchor != null && content.useChronometer) {
-            // System-drawn ticking timer: counts down to the next prayer, or
-            // up from the last one during the grace window.
+        val customRow = anchor != null && content.prayerName != null && !content.promoted
+        if (customRow) {
+            // "Prayer 18:48 | -01:07:01" on one row, time and countdown bold,
+            // red near the prayer (the 3.0.2 design). The countdown is a
+            // Chronometer inside the layout, so it ticks without re-posting.
+            // setContentText above stays as the fallback for minimal views.
+            val isArabic = content.lang == "ar"
+            val views = RemoteViews(
+                packageName,
+                if (isArabic) R.layout.notification_prayer_status_rtl
+                else R.layout.notification_prayer_status
+            ).apply {
+                setTextViewText(R.id.notif_title, content.title)
+                setTextViewText(R.id.notif_prayer, content.prayerName)
+                setTextViewText(R.id.notif_time, content.prayerTime)
+                if (content.useChronometer) {
+                    val delta = anchor!! - System.currentTimeMillis()
+                    setChronometer(
+                        R.id.notif_chrono,
+                        android.os.SystemClock.elapsedRealtime() + delta,
+                        if (content.countDown) "-%s" else "+%s",
+                        true
+                    )
+                    setChronometerCountDown(R.id.notif_chrono, content.countDown)
+                    if (content.isWarning) setTextColor(R.id.notif_chrono, WARNING_COLOR)
+                } else {
+                    setViewVisibility(R.id.notif_chrono, android.view.View.GONE)
+                    setViewVisibility(R.id.notif_countdown, android.view.View.VISIBLE)
+                    setTextViewText(R.id.notif_countdown, content.countdownText)
+                    if (content.isWarning) setTextColor(R.id.notif_countdown, WARNING_COLOR)
+                }
+                if (content.extra.isNotEmpty()) {
+                    setViewVisibility(R.id.notif_extra, android.view.View.VISIBLE)
+                    setTextViewText(R.id.notif_extra, content.extra)
+                }
+            }
+            builder.setShowWhen(false)
+                .setCustomContentView(views)
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+        } else if (anchor != null && content.useChronometer) {
+            // Promoted Live Update (must use the standard template):
+            // system-drawn timer in the header
             builder.setWhen(anchor)
                 .setShowWhen(true)
                 .setUsesChronometer(true)
