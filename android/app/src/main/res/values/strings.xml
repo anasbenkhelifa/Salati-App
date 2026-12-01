@@ -6,4 +6,6 @@
     <string name="shortcut_qibla">Qibla</string>
     <string name="shortcut_times">Prayer times</string>
     <string name="shortcut_reliability">Adhan check</string>
+    <string name="widget_small_description">Next prayer and countdown</string>
+    <string name="widget_large_description">Today\'s prayers, Hijri date and countdown</string>
 </resources>

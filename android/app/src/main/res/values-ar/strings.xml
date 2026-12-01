@@ -5,4 +5,6 @@
     <string name="shortcut_qibla">القبلة</string>
     <string name="shortcut_times">مواقيت الصلاة</string>
     <string name="shortcut_reliability">فحص الأذان</string>
+    <string name="widget_small_description">الصلاة القادمة والعد التنازلي</string>
+    <string name="widget_large_description">صلوات اليوم والتاريخ الهجري والعد التنازلي</string>
 </resources>

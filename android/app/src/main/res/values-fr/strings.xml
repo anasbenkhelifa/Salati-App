@@ -5,4 +5,6 @@
     <string name="shortcut_qibla">Qibla</string>
     <string name="shortcut_times">Horaires</string>
     <string name="shortcut_reliability">Vérifier l\'adhan</string>
+    <string name="widget_small_description">Prochaine prière et compte à rebours</string>
+    <string name="widget_large_description">Prières du jour, date hégirienne et compte à rebours</string>
 </resources>

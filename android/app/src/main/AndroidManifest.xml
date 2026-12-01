@@ -123,6 +123,30 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/prayer_widget_info" />
         </receiver>
+
+        <!-- Small "next prayer" widget (2x1 / 2x2) -->
+        <receiver
+            android:name=".PrayerWidgetSmallProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/prayer_widget_small_info" />
+        </receiver>
+
+        <!-- Large "today" widget (4x3 / 4x4) -->
+        <receiver
+            android:name=".PrayerWidgetLargeProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/prayer_widget_large_info" />
+        </receiver>
         
         <!-- flutter_local_notifications: its manifest does NOT declare these;
              without them every zonedSchedule() (Surah Al-Kahf Friday reminder,

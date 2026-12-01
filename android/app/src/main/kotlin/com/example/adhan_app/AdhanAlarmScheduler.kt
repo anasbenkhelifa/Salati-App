@@ -356,7 +356,9 @@ object AdhanAlarmScheduler {
         val labels: Array<String>,
         val sunriseEpoch: Long?,
         val nextFajrEpoch: Long?,
-        val isProjected: Boolean
+        val isProjected: Boolean,
+        /** Display "HH:mm" sunrise, "" if unknown. */
+        val sunriseLabel: String = ""
     )
 
     /** Calendar for today + [offsetDays] (device timezone). */
@@ -551,7 +553,8 @@ object AdhanAlarmScheduler {
         }
         val sunrise = if (useInstants) json.optLong("SunriseMs", -1L).takeIf { it > 0 } else null
         val nextFajr = if (useInstants) json.optLong("NextFajrMs", -1L).takeIf { it > 0 } else null
-        return PrayerDay(dateKey, epochs, labels, sunrise ?: json.optString("Sunrise", "").let { wallClockEpoch(date, it) }, nextFajr, isProjected)
+        val sunriseLabel = json.optString("Sunrise", "").trim()
+        return PrayerDay(dateKey, epochs, labels, sunrise ?: wallClockEpoch(date, sunriseLabel), nextFajr, isProjected, sunriseLabel)
     }
 
     /** "HH:mm" on the calendar date of [date] (device timezone), or null. */
