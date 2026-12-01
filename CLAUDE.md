@@ -139,6 +139,7 @@ Prayer times are calculated **entirely offline** using the `adhan` Dart package.
 ### Devotional tools
 
 - Qada (make-up prayers) counter (`QadaCounts`, `qada_counts`, opened from the journal sheet) and tasbih counter (`TasbihState`, `tasbih_state`, opened from the Home title row) live in `devotion_counters.dart`; both are local-only.
+- The prayer journal has a Week | Month switch (`journal_calendar.dart`: month grid, day page, chooser). Voluntary prayers (rawatib one by one, Duha, Qiyam, Witr; default tracked: Qiyam and Witr) are optional keys in the same `prayer_log_<date>` record, written only when done; streaks, "missed" and totals count the five obligatory prayers only. Every check goes through `setJournalPrayer()` (saves and cancels that day's "Did you pray?" reminder for today/yesterday).
 
 ### Android native layer
 
