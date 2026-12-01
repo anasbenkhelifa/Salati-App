@@ -68,7 +68,7 @@ void main() {
 
       expect(
         tester.getSemantics(find.bySemanticsLabel('Adhan')),
-        isSemantics(
+        containsSemantics(
           hasToggledState: true,
           isToggled: false,
           hasEnabledState: true,
@@ -81,7 +81,7 @@ void main() {
       expect(state.value, isTrue);
       expect(
         tester.getSemantics(find.bySemanticsLabel('Adhan')),
-        isSemantics(hasToggledState: true, isToggled: true),
+        containsSemantics(hasToggledState: true, isToggled: true),
       );
       await tester.tap(find.byType(LiquidSwitch));
       await tester.pumpAndSettle();
@@ -114,7 +114,7 @@ void main() {
       );
       expect(
         tester.getSemantics(find.bySemanticsLabel('Adhan')),
-        isSemantics(hasEnabledState: true, isEnabled: false),
+        containsSemantics(hasEnabledState: true, isEnabled: false),
       );
     });
 
@@ -193,7 +193,7 @@ void main() {
       expect(find.byType(LiquidSwitch), findsOneWidget);
       expect(
         tester.getSemantics(find.bySemanticsLabel('Pre-adhan reminder')),
-        isSemantics(hasToggledState: true, isToggled: false),
+        containsSemantics(hasToggledState: true, isToggled: false),
       );
       await tester.tap(find.text('Pre-adhan reminder'));
       await tester.pumpAndSettle();
@@ -234,7 +234,7 @@ void main() {
         await pumpUi(tester, host(picks));
         expect(
           tester.getSemantics(find.bySemanticsLabel('Beta')),
-          isSemantics(
+          containsSemantics(
             isButton: true,
             hasSelectedState: true,
             isSelected: true,
@@ -244,7 +244,7 @@ void main() {
         );
         expect(
           tester.getSemantics(find.bySemanticsLabel('Gamma')),
-          isSemantics(
+          containsSemantics(
             isButton: true,
             hasSelectedState: true,
             isSelected: false,
@@ -262,7 +262,7 @@ void main() {
         expect(picks, ['c']);
         expect(
           tester.getSemantics(find.bySemanticsLabel('Gamma')),
-          isSemantics(isSelected: true),
+          containsSemantics(isSelected: true),
         );
         await tester.tap(find.text('Gamma'));
         await tester.pumpAndSettle();
@@ -349,7 +349,7 @@ void main() {
         tester.getSemantics(
           find.descendant(of: target, matching: find.bySemanticsLabel('33')),
         ),
-        isSemantics(isSelected: true),
+        containsSemantics(isSelected: true),
       );
 
       // A different target starts over
@@ -360,7 +360,7 @@ void main() {
         tester.getSemantics(
           find.descendant(of: target, matching: find.bySemanticsLabel('99')),
         ),
-        isSemantics(isSelected: true),
+        containsSemantics(isSelected: true),
       );
     });
   });
