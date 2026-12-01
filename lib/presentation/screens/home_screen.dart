@@ -188,21 +188,33 @@ class _HomeScreenState extends State<HomeScreen>
           // month names) the chip wraps onto its own line instead of being
           // cut to "21 Juma…". The clock still scales down (FittedBox) and
           // the chip still ellipsizes as a last resort.
-          final header = Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 10,
-            children: [
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: ValueListenableBuilder<DateTime>(
-                  valueListenable: clock,
-                  builder: (context, now, _) => _buildDigitalTime(now),
-                ),
+          //
+          // Full width and inset by the card's content padding: a bare Wrap
+          // shrink-wraps and was centred by the Column, so the time and the
+          // chip floated inside the edges the card's text starts on.
+          final header = Padding(
+            // Edge to edge with the prayer card (an extra inset made the date
+            // chip wrap under the time in English and French)
+            padding: EdgeInsets.zero,
+            child: SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 10,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: ValueListenableBuilder<DateTime>(
+                      valueListenable: clock,
+                      builder: (context, now, _) => _buildDigitalTime(now),
+                    ),
+                  ),
+                  _buildHijriChip(context),
+                ],
               ),
-              _buildHijriChip(context),
-            ],
+            ),
           );
 
           // Row 2: analog clock centerpiece with the prayer progress ring.
@@ -250,15 +262,10 @@ class _HomeScreenState extends State<HomeScreen>
               ),
             );
           }
-          // The next prayer is what people open the app for: it sits right
-          // under the time, and the analog clock takes whatever is left.
+          // Time on top, the analog clock in the middle, the next prayer
+          // card at the bottom (within thumb reach).
           return Column(
-            children: [
-              header,
-              const SizedBox(height: 14),
-              dashboard,
-              Expanded(child: clockFace),
-            ],
+            children: [header, Expanded(child: clockFace), dashboard],
           );
         },
       ),
@@ -422,7 +429,7 @@ class _HomeScreenState extends State<HomeScreen>
 
     return Container(
       key: TourKeyRegistry.instance.prayerDashboardKey,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      padding: const EdgeInsets.symmetric(horizontal: _cardInset, vertical: 14),
       decoration: BoxDecoration(
         color: AppTheme.currentTextPrimary.withValues(alpha: 0.04),
         borderRadius: BorderRadius.circular(24),
@@ -442,6 +449,9 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
+  /// Start/end inset shared by the header row and the prayer card's content.
+  static const double _cardInset = 16;
+
   Widget _buildPrayerStatusRow(_PrayerStatus prayerStatus) {
     final since = prayerStatus.sinceText;
     return Column(
@@ -456,58 +466,47 @@ class _HomeScreenState extends State<HomeScreen>
             color: AppTheme.currentTextMuted,
             fontSize: 13,
             fontWeight: FontWeight.w500,
+            height: 1.2,
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 2),
+        // Name and countdown on ONE baseline (they used to be centred
+        // against each other, so the digits sat lower than the name)
         Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
           children: [
-            // Start side: prayer name and time
             Flexible(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    prayerStatus.prayerName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppTheme.currentTextPrimary,
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                      height: 1.15,
-                    ),
-                  ),
-                  Text(
-                    prayerStatus.prayerTime,
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: AppTheme.currentTextSecondary,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
+              child: Text(
+                prayerStatus.prayerName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: AppTheme.currentTextPrimary,
+                  fontSize: 28,
+                  fontWeight: FontWeight.bold,
+                  height: 1.2,
+                ),
               ),
             ),
             const SizedBox(width: 12),
-
-            // End side: countdown (FittedBox: shrinks instead of overflowing
-            // on narrow screens / large system fonts)
+            const Spacer(),
+            // One run in one font, so the sign sits on the digits'
+            // baseline; LTR so "-01:23" isn't reordered in Arabic.
+            // FittedBox: shrinks instead of overflowing at large fonts.
             Flexible(
+              flex: 3,
               child: Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  // One run in one font, so the sign sits on the digits'
-                  // baseline; LTR so "-01:23" isn't reordered in Arabic
+                  alignment: AlignmentDirectional.centerEnd,
                   child: Text(
                     '${prayerStatus.countdownSign}${prayerStatus.countdownTime}',
                     textDirection: TextDirection.ltr,
                     maxLines: 1,
                     style: AppTheme.displayDigits(
-                      fontSize: 36,
+                      fontSize: 34,
                       color: prayerStatus.color,
                       letterSpacing: 1,
                     ),
@@ -517,8 +516,18 @@ class _HomeScreenState extends State<HomeScreen>
             ),
           ],
         ),
+        Text(
+          prayerStatus.prayerTime,
+          maxLines: 1,
+          style: TextStyle(
+            color: AppTheme.currentTextSecondary,
+            fontSize: 16,
+            fontWeight: FontWeight.w500,
+            height: 1.3,
+          ),
+        ),
         if (since != null) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Row(
             children: [
               Icon(
@@ -536,6 +545,7 @@ class _HomeScreenState extends State<HomeScreen>
                     color: AppTheme.currentSuccess,
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
+                    height: 1.2,
                   ),
                 ),
               ),
