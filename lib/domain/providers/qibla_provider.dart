@@ -125,6 +125,11 @@ class QiblaProvider extends ChangeNotifier with WidgetsBindingObserver {
   String get requestUrl => _requestUrl;
   bool get hasCompass => _compassStatus != _CompassStatus.unavailable;
   bool get isAligned => _isAligned;
+
+  /// The live compass dial is on screen and locked onto the Qibla (drives
+  /// the screen-edge glow). Never true for the numeric-bearing fallback.
+  bool get showsAlignment =>
+      _isAligned && _isQiblaActive && _state == QiblaDataState.success;
   bool get isUpdating => _isUpdating;
 
   /// Magnetic declination applied to the raw heading (degrees, east +).
