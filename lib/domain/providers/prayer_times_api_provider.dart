@@ -979,6 +979,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   Future<void> setHighLatitudeRule(HighLatitudeRuleSetting rule) async {
     if (rule == _highLatRule) return;
     _highLatRule = rule;
+    notifyListeners(); // tiles update now; times follow after recalculation
     await _cacheService.saveHighLatitudeRule(rule);
     await _recalculate();
   }
@@ -986,6 +987,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   /// Change the per-prayer minute offsets and refetch.
   Future<void> setAdjustments(PrayerTimeAdjustments adjustments) async {
     _adjustments = adjustments;
+    notifyListeners(); // tiles update now; times follow after recalculation
     await _cacheService.saveAdjustments(adjustments);
     await _recalculate();
   }
