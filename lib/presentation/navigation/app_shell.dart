@@ -641,17 +641,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         // Off-screen (kept-alive) pages pause their clocks and animations.
         final visible = delta < 0.999;
         final depth = reduceMotion ? 0.0 : delta;
-        // Pages scale down + fade slightly as they leave center, giving the
-        // swipe a layered depth feel. Transform/opacity only.
-        return Opacity(
-          opacity: 1.0 - 0.35 * depth,
-          child: Transform.scale(
-            scale: 1.0 - 0.06 * depth,
-            child: TickerMode(enabled: visible, child: child!),
-          ),
+        // Pages scale down slightly as they leave center, for a layered
+        // depth feel. Scale only: the fade that used to go with it put two
+        // full pages through an offscreen opacity pass on every frame of a
+        // swipe (about one frame in six arrived late on a 120 Hz phone).
+        return Transform.scale(
+          scale: 1.0 - 0.06 * depth,
+          child: TickerMode(enabled: visible, child: child!),
         );
       },
-      child: Directionality(textDirection: direction, child: _pages[index]),
+      // Own layer: the swipe re-composites the page instead of repainting it
+      child: RepaintBoundary(
+        child: Directionality(textDirection: direction, child: _pages[index]),
+      ),
     );
   }
 }

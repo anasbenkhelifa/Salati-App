@@ -138,7 +138,7 @@ class LivingBackdrop {
 }
 
 class _LivingBackgroundState extends State<LivingBackground>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
   late final _ThrottledListenable _ambient;
 
@@ -163,7 +163,18 @@ class _LivingBackgroundState extends State<LivingBackground>
     // skips 3 of every 4 ambient repaints.
     _ambient = _ThrottledListenable(_controller, targetFps: 30);
     AppThemeProvider.instance.addListener(_onThemeChanged);
+    WidgetsBinding.instance.addObserver(this);
   }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _resumed = state == AppLifecycleState.resumed;
+    _syncTicker();
+  }
+
+  bool _resumed =
+      (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+          AppLifecycleState.resumed;
 
   /// On/offstage (a page pushed over the shell mutes its tickers, so the
   /// drift already stops while it's covered). Cached here because the
@@ -173,7 +184,11 @@ class _LivingBackgroundState extends State<LivingBackground>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _tickerMode = TickerMode.getNotifier(context);
+    final mode = TickerMode.getNotifier(context);
+    if (!identical(mode, _tickerMode)) {
+      _tickerMode?.removeListener(_syncTicker);
+      _tickerMode = mode..addListener(_syncTicker);
+    }
     // Reduce motion (system "Remove animations"): freeze the drift and the
     // swipe parallax; the auroras and rosettes stay, just still.
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
@@ -188,13 +203,38 @@ class _LivingBackgroundState extends State<LivingBackground>
     }
   }
 
-  /// The drift runs only when there is something to animate.
+  /// The drift is stepped by a 30 Hz timer, NOT by `_controller.repeat()`:
+  /// a running ticker asks for a frame on every vsync, so the whole app
+  /// rendered ~120 frames a second forever on a static screen (measured on
+  /// a 120 Hz phone: 26% of a core at idle, against 1% in Night theme).
+  /// Now a frame is produced only when the pattern actually moves.
+  Timer? _driftTimer;
+  final Stopwatch _driftClock = Stopwatch();
+  double _driftBase = 0;
+  static const _driftStep = Duration(milliseconds: 33);
+
+  /// The drift runs only when there is something to animate and someone to
+  /// see it (not in the background, not under a pushed page).
   void _syncTicker() {
-    final shouldRun = !_bare && !_reduceMotion;
-    if (shouldRun && !_controller.isAnimating) {
-      _controller.repeat();
-    } else if (!shouldRun && _controller.isAnimating) {
-      _controller.stop();
+    final shouldRun = mounted &&
+        !_bare &&
+        !_reduceMotion &&
+        _resumed &&
+        (_tickerMode?.value ?? true);
+    if (shouldRun && _driftTimer == null) {
+      _driftBase = _controller.value;
+      _driftClock
+        ..reset()
+        ..start();
+      final period = AppMotion.ambient.inMicroseconds;
+      _driftTimer = Timer.periodic(_driftStep, (_) {
+        _controller.value =
+            (_driftBase + _driftClock.elapsedMicroseconds / period) % 1.0;
+      });
+    } else if (!shouldRun && _driftTimer != null) {
+      _driftTimer?.cancel();
+      _driftTimer = null;
+      _driftClock.stop();
     }
   }
 
@@ -262,6 +302,10 @@ class _LivingBackgroundState extends State<LivingBackground>
       });
     }
     AppThemeProvider.instance.removeListener(_onThemeChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    _tickerMode?.removeListener(_syncTicker);
+    _driftTimer?.cancel();
+    _driftTimer = null;
     _ambient.dispose();
     _controller.dispose();
     _latticeImage?.dispose();
