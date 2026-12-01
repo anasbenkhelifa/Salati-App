@@ -57,7 +57,7 @@
                 android:maxLines="1"
                 android:text="Next prayer"
                 android:textColor="#CCF0C97E"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -69,8 +69,8 @@
 
                 <ImageView
                     android:id="@+id/prayer_icon"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
                     android:layout_marginEnd="6dp"
                     android:importantForAccessibility="no"
                     android:src="@drawable/widget_ic_dhuhr"
@@ -79,9 +79,9 @@
             <TextView
                 android:id="@+id/prayer_name"
                 android:layout_width="0dp"
-                android:layout_height="30dp"
+                android:layout_height="36dp"
                 android:layout_weight="1"
-                android:autoSizeMaxTextSize="22sp"
+                android:autoSizeMaxTextSize="28sp"
                 android:autoSizeMinTextSize="11sp"
                 android:autoSizeStepGranularity="1sp"
                 android:autoSizeTextType="uniform"
@@ -100,7 +100,7 @@
             android:maxLines="1"
             android:text="12:30"
             android:textColor="#F0C97E"
-            android:textSize="26sp"
+            android:textSize="34sp"
             android:textStyle="bold" />
 
         <Chronometer
@@ -116,7 +116,7 @@
             android:paddingTop="2dp"
             android:paddingBottom="2dp"
             android:textColor="#F0C97E"
-            android:textSize="12sp"
+            android:textSize="14sp"
             android:visibility="gone" />
     </LinearLayout>
 </FrameLayout>
