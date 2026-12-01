@@ -259,15 +259,28 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
             // a low-end phone). In `finally`, so it also runs after every
             // early return (silent, vibrate, muted, late): the alarm chain
             // stays alive whatever the alert mode.
-            try {
-                AdhanAlarmScheduler.scheduleNextAlarm(context)
-                PrayerWidgetProvider.updateAll(context)
-            } catch (e: Exception) {
-                Log.e(TAG, "Re-arming after the alarm failed: ${e.message}", e)
-            }
-            if (wakeLock.isHeld) {
-                wakeLock.release()
-            }
+            //
+            // Off the main thread: the adhan service cannot even be created
+            // until onReceive returns, and this work (a dozen AlarmManager
+            // calls, JSON parsing, three widgets) used to run first — late
+            // audio, and a risk of missing the foreground-start deadline on
+            // a slow phone. goAsync keeps the broadcast (and our wake lock)
+            // alive until the bookkeeping is done.
+            val appContext = context.applicationContext
+            val pending = goAsync()
+            Thread({
+                try {
+                    AdhanAlarmScheduler.scheduleNextAlarm(appContext)
+                    PrayerWidgetProvider.updateAll(appContext)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Re-arming after the alarm failed: ${e.message}", e)
+                } finally {
+                    if (wakeLock.isHeld) {
+                        wakeLock.release()
+                    }
+                    pending.finish()
+                }
+            }, "salati-alarm-bookkeeping").start()
         }
     }
 }
