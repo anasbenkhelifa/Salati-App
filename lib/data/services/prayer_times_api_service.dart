@@ -455,12 +455,85 @@ class PrayerTimesApiService {
   /// Compute UTC prayer instants for [day] (a calendar date), falling back to
   /// the nearest computable latitude in polar regions. Never throws for
   /// polar conditions.
-  static PrayerTimes computeUtc(
+  ///
+  /// The `adhan` package rounds each time to the minute on the DEVICE's local
+  /// clock (`toLocal()` then rebuilt from its fields). A time inside the
+  /// device's repeated autumn DST hour can then land on the other occurrence
+  /// of that hour — one hour off (e.g. phone in New York, location Algiers,
+  /// sunrise on 2026-11-01). Such times are repaired against the same prayer
+  /// on an adjacent day, which is never in that hour.
+  static UtcPrayerTimes computeUtc(
     double latitude,
     double longitude,
     DateTime day,
     CalculationParameters params, {
     HighLatitudeRuleSetting highLatitudeRule = HighLatitudeRuleSetting.auto,
+  }) {
+    final times = _computeRaw(latitude, longitude, day, params,
+        highLatitudeRule: highLatitudeRule);
+    final suspect = [
+      for (final t in times) _localOffsetChangeNear(t),
+    ];
+    if (suspect.every((s) => s == null)) return UtcPrayerTimes(times);
+
+    List<DateTime>? reference;
+    for (final o in const [-1, 1]) {
+      try {
+        reference = _computeRaw(latitude, longitude,
+                DateTime(day.year, day.month, day.day + o), params,
+                highLatitudeRule: highLatitudeRule)
+            .map((t) => t.subtract(Duration(days: o)))
+            .toList();
+        break;
+      } catch (_) {}
+    }
+    if (reference == null) return UtcPrayerTimes(times);
+    final fixed = <DateTime>[];
+    for (var i = 0; i < times.length; i++) {
+      final t = times[i];
+      final shift = suspect[i];
+      if (shift == null) {
+        fixed.add(t);
+        continue;
+      }
+      final ref = reference[i];
+      var best = t;
+      for (final c in [t.subtract(shift), t.add(shift)]) {
+        if (c.difference(ref).abs() < best.difference(ref).abs()) best = c;
+      }
+      fixed.add(best);
+    }
+    return UtcPrayerTimes(fixed);
+  }
+
+  /// The device's UTC-offset change near [t] (null if none within ±3 h).
+  static Duration? _localOffsetChangeNear(DateTime t) {
+    final before = t.subtract(const Duration(hours: 3)).toLocal().timeZoneOffset;
+    final after = t.add(const Duration(hours: 3)).toLocal().timeZoneOffset;
+    return before == after ? null : (before - after).abs();
+  }
+
+  /// Fajr, sunrise, Dhuhr, Asr, Maghrib, Isha as UTC instants (unrepaired).
+  static List<DateTime> _computeRaw(
+    double latitude,
+    double longitude,
+    DateTime day,
+    CalculationParameters params, {
+    required HighLatitudeRuleSetting highLatitudeRule,
+  }) {
+    final p = _computeAdhan(latitude, longitude, day, params,
+        highLatitudeRule: highLatitudeRule);
+    return [p.fajr, p.sunrise, p.dhuhr, p.asr, p.maghrib, p.isha]
+        .map((t) => t.toUtc())
+        .toList();
+  }
+
+  static PrayerTimes _computeAdhan(
+    double latitude,
+    double longitude,
+    DateTime day,
+    CalculationParameters params, {
+    required HighLatitudeRuleSetting highLatitudeRule,
   }) {
     final components = DateComponents(day.year, day.month, day.day);
     params.highLatitudeRule =
@@ -535,7 +608,7 @@ class PrayerTimesApiService {
       return p;
     }
 
-    PrayerTimes compute(DateTime d, CalculationParameters p) => computeUtc(
+    UtcPrayerTimes compute(DateTime d, CalculationParameters p) => computeUtc(
         latitude, longitude, d, p,
         highLatitudeRule: highLatitudeRule);
 
@@ -621,4 +694,19 @@ class PrayerTimesApiService {
       requestUrl: 'offline://calculated',
     );
   }
+}
+
+/// Prayer instants in UTC, as returned by [PrayerTimesApiService.computeUtc].
+@immutable
+class UtcPrayerTimes {
+  final DateTime fajr, sunrise, dhuhr, asr, maghrib, isha;
+
+  UtcPrayerTimes(List<DateTime> t)
+      : assert(t.length == 6),
+        fajr = t[0],
+        sunrise = t[1],
+        dhuhr = t[2],
+        asr = t[3],
+        maghrib = t[4],
+        isha = t[5];
 }
