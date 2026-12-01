@@ -26,12 +26,13 @@ class AnalyticsService {
 
   static const String usageDataKey = 'usage_data_enabled';
 
-  /// Whether the user allows usage statistics + crash reports. Opt-in:
-  /// off until the user switches it on (collection is also disabled in the
-  /// manifest, so nothing is sent before this preference is applied).
+  /// Whether the user allows usage statistics + crash reports. On by
+  /// default; the switch is in Controls. (Collection stays disabled in the
+  /// manifest, so nothing is sent before this preference is applied at
+  /// startup.)
   static Future<bool> isUsageDataEnabled() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(usageDataKey) ?? false;
+    return prefs.getBool(usageDataKey) ?? true;
   }
 
   /// Persist and apply the user's choice to Analytics and Crashlytics.

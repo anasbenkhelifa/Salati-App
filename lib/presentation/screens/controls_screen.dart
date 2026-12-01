@@ -51,6 +51,7 @@ class _ControlsScreenState extends State<ControlsScreen> {
   bool _liveUpdateEnabled = false;
   bool _supportsLiveUpdates = false;
   bool _widgetMaterialYou = false;
+  bool _usageDataEnabled = true;
   bool _showSunrise = true;
   bool _alarmClockMode = true;
   bool _showNightTimes = true;
@@ -61,6 +62,9 @@ class _ControlsScreenState extends State<ControlsScreen> {
     super.initState();
     // Load initial state from provider
     _loadSettings();
+    AnalyticsService.isUsageDataEnabled().then((v) {
+      if (mounted) setState(() => _usageDataEnabled = v);
+    });
     // Listen to provider changes (compass haptics toggle)
     QiblaProvider.instance?.addListener(_onProviderChange);
     QiblaProvider.instance?.loadSettings();
@@ -223,19 +227,14 @@ class _ControlsScreenState extends State<ControlsScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: ListView(
                       children: [
-                        // Prayer journal toggle (check circles + reminders + stats)
-                        AppOptionTile.toggle(
-                          icon: Icons.spa_outlined,
-                          title: t(context, 'prayerJournal'),
-                          subtitle: t(context, 'journalToggleDesc'),
-                          value: _journalEnabled,
-                          onChanged: (val) async {
-                            setState(() => _journalEnabled = val);
-                            final prefs = await SharedPreferences.getInstance();
-                            await prefs.setBool('prayer_journal_enabled', val);
-                            UiSettings.notifyChanged();
-                            await NotificationService().syncPrayedReminders();
-                          },
+                        _sectionHeader(context, 'ctrlSectionDisplay', first: true),
+                        // Theme picker
+                        AppOptionTile.navigation(
+                          key: TourKeyRegistry.instance.themeTileKey,
+                          icon: Icons.palette_outlined,
+                          title: t(context, 'chooseTheme'),
+                          subtitle: _getThemeSubtitle(context),
+                          onTap: _showThemeSelector,
                         ),
                         const SizedBox(height: 12),
                         // Prayer Times list: sunrise row and night times
@@ -264,6 +263,125 @@ class _ControlsScreenState extends State<ControlsScreen> {
                             final prefs = await SharedPreferences.getInstance();
                             await prefs.setBool('show_night_times', val);
                             UiSettings.notifyChanged();
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Prayer journal toggle (check circles + reminders + stats)
+                        AppOptionTile.toggle(
+                          icon: Icons.spa_outlined,
+                          title: t(context, 'prayerJournal'),
+                          subtitle: t(context, 'journalToggleDesc'),
+                          value: _journalEnabled,
+                          onChanged: (val) async {
+                            setState(() => _journalEnabled = val);
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setBool('prayer_journal_enabled', val);
+                            UiSettings.notifyChanged();
+                            await NotificationService().syncPrayedReminders();
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Compass haptics (Qibla alignment pulse + ticks)
+                        AppOptionTile.toggle(
+                          icon: Icons.vibration,
+                          title: t(context, 'compassHaptics'),
+                          subtitle: t(context, 'compassHapticsDesc'),
+                          value: QiblaProvider.instance?.compassHapticsEnabled ??
+                              true,
+                          onChanged: (val) {
+                            HapticFeedback.selectionClick();
+                            QiblaProvider.instance?.setCompassHaptics(val);
+                          },
+                        ),
+                        _sectionHeader(context, 'ctrlSectionCalc'),
+                        // Prayer Calculation Method
+                        _buildPrayerMethodSelector(context),
+                        const SizedBox(height: 12),
+                        // Asr school (Hanafi shadow ×2 vs standard ×1)
+                        _buildAsrSchoolSelector(context),
+                        const SizedBox(height: 12),
+                        // High-latitude rule (Fajr/Isha where twilight
+                        // lasts all night)
+                        AppOptionTile.navigation(
+                          icon: Icons.public_rounded,
+                          title: t(context, 'highLatRule'),
+                          subtitle: t(
+                            context,
+                            highLatitudeRuleKeys(PrayerTimesApiProvider
+                                    .instance.highLatitudeRule)
+                                .$1,
+                          ),
+                          onTap: () async {
+                            await HighLatitudeRuleSheet.show(context);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // GPS altitude (horizon dip) correction — opt-in
+                        AppOptionTile.toggle(
+                          icon: Icons.terrain_outlined,
+                          title: t(context, 'elevationCorrection'),
+                          subtitle: t(context, 'elevationCorrectionDesc'),
+                          value: PrayerTimesApiProvider
+                              .instance.elevationCorrection,
+                          onChanged: (val) async {
+                            HapticFeedback.selectionClick();
+                            await PrayerTimesApiProvider.instance
+                                .setElevationCorrection(val);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Per-prayer minute adjustments (match the mosque)
+                        AppOptionTile.navigation(
+                          icon: Icons.more_time_rounded,
+                          title: t(context, 'adjustTimes'),
+                          subtitle: adjustmentsSummary(
+                            context,
+                            PrayerTimesApiProvider.instance.adjustments,
+                          ),
+                          onTap: () async {
+                            await PrayerAdjustmentsSheet.show(context);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Hijri day offset + Maghrib day change
+                        AppOptionTile.navigation(
+                          icon: Icons.calendar_month_outlined,
+                          title: t(context, 'hijriSettings'),
+                          subtitle: hijriSettingsSummary(context),
+                          onTap: () async {
+                            await HijriDateSettingsSheet.show(context);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                        _sectionHeader(context, 'ctrlSectionAdhan'),
+                        // Adhan reliability check (battery, exact alarms,
+                        // notifications, phone-maker autostart)
+                        AppOptionTile.navigation(
+                          icon: Icons.health_and_safety_outlined,
+                          title: t(context, 'relTitle'),
+                          subtitle: _reliabilitySubtitle(context),
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            ReliabilityScreen.open(context);
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Pre-adhan reminder toggle
+                        AppOptionTile.toggle(
+                          icon: Icons.notifications_active,
+                          title: t(context, 'preAdhanReminder'),
+                          subtitle: t(context, 'preAdhanReminderDesc'),
+                          value: _preAdhanEnabled,
+                          onChanged: (val) async {
+                            setState(() => _preAdhanEnabled = val);
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setBool('pre_adhan_enabled', val);
+                            // Reschedule all alarms to add/remove pre-adhan reminders
+                            await AdhanAlarmService.rescheduleAllAlarms();
+                            AnalyticsService.instance.logPreAdhanToggled(val);
                           },
                         ),
                         const SizedBox(height: 12),
@@ -309,36 +427,7 @@ class _ControlsScreenState extends State<ControlsScreen> {
                             await AdhanAlarmService.scheduleAllAlarms();
                           },
                         ),
-                        const SizedBox(height: 12),
-                        // Pre-adhan reminder toggle
-                        AppOptionTile.toggle(
-                          icon: Icons.notifications_active,
-                          title: t(context, 'preAdhanReminder'),
-                          subtitle: t(context, 'preAdhanReminderDesc'),
-                          value: _preAdhanEnabled,
-                          onChanged: (val) async {
-                            setState(() => _preAdhanEnabled = val);
-                            final prefs = await SharedPreferences.getInstance();
-                            await prefs.setBool('pre_adhan_enabled', val);
-                            // Reschedule all alarms to add/remove pre-adhan reminders
-                            await AdhanAlarmService.rescheduleAllAlarms();
-                            AnalyticsService.instance.logPreAdhanToggled(val);
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        // Compass haptics (Qibla alignment pulse + ticks)
-                        AppOptionTile.toggle(
-                          icon: Icons.vibration,
-                          title: t(context, 'compassHaptics'),
-                          subtitle: t(context, 'compassHapticsDesc'),
-                          value: QiblaProvider.instance?.compassHapticsEnabled ??
-                              true,
-                          onChanged: (val) {
-                            HapticFeedback.selectionClick();
-                            QiblaProvider.instance?.setCompassHaptics(val);
-                          },
-                        ),
-                        const SizedBox(height: 12),
+                        _sectionHeader(context, 'ctrlSectionNotif'),
                         // Live Notification Mode
                         AppOptionTile.navigation(
                           icon: Icons.notifications_active_outlined,
@@ -398,88 +487,18 @@ class _ControlsScreenState extends State<ControlsScreen> {
                           subtitle: t(context, 'watchTipsSubtitle'),
                           onTap: () => _showWatchTips(context),
                         ),
-                        const SizedBox(height: 12),
-                        // Theme picker
-                        AppOptionTile.navigation(
-                          key: TourKeyRegistry.instance.themeTileKey,
-                          icon: Icons.palette_outlined,
-                          title: t(context, 'chooseTheme'),
-                          subtitle: _getThemeSubtitle(context),
-                          onTap: _showThemeSelector,
-                        ),
-                        const SizedBox(height: 12),
-                        // Prayer Calculation Method
-                        _buildPrayerMethodSelector(context),
-                        const SizedBox(height: 12),
-                        // Asr school (Hanafi shadow ×2 vs standard ×1)
-                        _buildAsrSchoolSelector(context),
-                        const SizedBox(height: 12),
-                        // GPS altitude (horizon dip) correction — opt-in
+                        _sectionHeader(context, 'ctrlSectionApp'),
+                        // Usage statistics + crash reports (on by default, can be turned off)
                         AppOptionTile.toggle(
-                          icon: Icons.terrain_outlined,
-                          title: t(context, 'elevationCorrection'),
-                          subtitle: t(context, 'elevationCorrectionDesc'),
-                          value: PrayerTimesApiProvider
-                              .instance.elevationCorrection,
+                          icon: Icons.privacy_tip_outlined,
+                          title: t(context, 'usageData'),
+                          subtitle: t(context, 'usageDataDesc'),
+                          value: _usageDataEnabled,
                           onChanged: (val) async {
                             HapticFeedback.selectionClick();
-                            await PrayerTimesApiProvider.instance
-                                .setElevationCorrection(val);
-                            if (mounted) setState(() {});
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        // High-latitude rule (Fajr/Isha where twilight
-                        // lasts all night)
-                        AppOptionTile.navigation(
-                          icon: Icons.public_rounded,
-                          title: t(context, 'highLatRule'),
-                          subtitle: t(
-                            context,
-                            highLatitudeRuleKeys(PrayerTimesApiProvider
-                                    .instance.highLatitudeRule)
-                                .$1,
-                          ),
-                          onTap: () async {
-                            await HighLatitudeRuleSheet.show(context);
-                            if (mounted) setState(() {});
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        // Per-prayer minute adjustments (match the mosque)
-                        AppOptionTile.navigation(
-                          icon: Icons.more_time_rounded,
-                          title: t(context, 'adjustTimes'),
-                          subtitle: adjustmentsSummary(
-                            context,
-                            PrayerTimesApiProvider.instance.adjustments,
-                          ),
-                          onTap: () async {
-                            await PrayerAdjustmentsSheet.show(context);
-                            if (mounted) setState(() {});
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        // Hijri day offset + Maghrib day change
-                        AppOptionTile.navigation(
-                          icon: Icons.calendar_month_outlined,
-                          title: t(context, 'hijriSettings'),
-                          subtitle: hijriSettingsSummary(context),
-                          onTap: () async {
-                            await HijriDateSettingsSheet.show(context);
-                            if (mounted) setState(() {});
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        // Adhan reliability check (battery, exact alarms,
-                        // notifications, phone-maker autostart)
-                        AppOptionTile.navigation(
-                          icon: Icons.health_and_safety_outlined,
-                          title: t(context, 'relTitle'),
-                          subtitle: _reliabilitySubtitle(context),
-                          onTap: () {
-                            HapticFeedback.lightImpact();
-                            ReliabilityScreen.open(context);
+                            setState(() => _usageDataEnabled = val);
+                            await AnalyticsService.instance
+                                .setUsageDataEnabled(val);
                           },
                         ),
                         const SizedBox(height: 12),
@@ -511,6 +530,29 @@ class _ControlsScreenState extends State<ControlsScreen> {
         ),
       ),
       ),
+      ),
+    );
+  }
+
+  /// Small caption that starts a group of settings.
+  Widget _sectionHeader(BuildContext context, String key, {bool first = false}) {
+    return Padding(
+      padding: EdgeInsetsDirectional.only(
+        start: 6,
+        end: 6,
+        top: first ? 0 : 22,
+        bottom: 10,
+      ),
+      child: Semantics(
+        header: true,
+        child: Text(
+          t(context, key),
+          style: TextStyle(
+            color: AppTheme.currentActiveGlow,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
       ),
     );
   }

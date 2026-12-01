@@ -431,6 +431,8 @@ void main() {
       find.byIcon(Icons.notifications_active_outlined),
       200,
       scrollable: find.byType(Scrollable).first,
+      // The row is in the fourth section now: far down at 2.0x text
+      maxScrolls: 200,
     );
     await tester.ensureVisible(find.byIcon(Icons.notifications_active_outlined));
     await settle(tester);
