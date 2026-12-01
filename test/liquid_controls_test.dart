@@ -3,6 +3,7 @@
 
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:adhan_app/core/theme/app_theme.dart';
 import 'package:adhan_app/core/theme/app_theme_provider.dart';
@@ -362,6 +363,39 @@ void main() {
         ),
         containsSemantics(isSelected: true),
       );
+    });
+    testWidgets('moves on to the next phrase by itself at the target', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({}); // fresh counter: SubhanAllah, 33
+      await pumpUi(
+        tester,
+        Builder(
+          builder:
+              (context) => Center(
+                child: TextButton(
+                  onPressed: () => TasbihSheet.show(context),
+                  child: const Text('open'),
+                ),
+              ),
+        ),
+        size: const Size(400, 900),
+      );
+      await tester.tap(find.text('open'));
+      await settle(tester);
+
+      final counter = find.bySemanticsLabel(RegExp(r'count \d+\. Tap'));
+      for (var i = 0; i < 33; i++) {
+        await tester.tap(counter);
+        await tester.pump();
+      }
+      // "33 / 33" stays a moment…
+      expect(find.bySemanticsLabel(RegExp(r'count 33\.')), findsOneWidget);
+      // …then the next phrase starts at 0 with no further tap
+      await tester.pump(const Duration(milliseconds: 950));
+      await settle(tester);
+      expect(find.bySemanticsLabel(RegExp(r'count 0\.')), findsOneWidget);
+      expect(find.text('Alhamdulillah'), findsWidgets);
     });
   });
 

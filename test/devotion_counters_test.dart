@@ -53,6 +53,19 @@ void main() {
       expect(s.tap().state.phrase, TasbihPhrase.subhanallah);
     });
 
+    test('advanced() moves on by itself once the target is met', () {
+      const done = TasbihState(count: 33, total: 33, target: 33);
+      final next = done.advanced();
+      expect(next.phrase, TasbihPhrase.alhamdulillah);
+      expect(next.count, 0);
+      expect(next.total, 33); // the automatic move is not a tap
+      // Not at the target (or no limit): unchanged
+      const mid = TasbihState(count: 10, target: 33);
+      expect(mid.advanced(), same(mid));
+      const free = TasbihState(phrase: TasbihPhrase.free, count: 50, target: 0);
+      expect(free.advanced(), same(free));
+    });
+
     test('free count and no-limit target never stop', () {
       var s = const TasbihState(phrase: TasbihPhrase.free);
       for (var i = 0; i < 200; i++) {

@@ -50,9 +50,18 @@ class _TasbihSheetState extends State<TasbihSheet> {
     });
   }
 
+  /// Moves to the next phrase by itself shortly after the target is met.
+  Timer? _advanceTimer;
+
+  /// How long "33 / 33" stays on screen before the next phrase starts.
+  static const advanceDelay = Duration(milliseconds: 900);
+
   @override
   void dispose() {
+    _advanceTimer?.cancel();
     _saveDebounce?.cancel();
+    // Closed during the "33 / 33" moment: keep the move to the next phrase
+    if (_state.reachedTarget) _state = _state.advanced();
     _save(); // flush the last taps
     super.dispose();
   }
@@ -61,6 +70,7 @@ class _TasbihSheetState extends State<TasbihSheet> {
       _prefs?.setString(TasbihState.prefsKey, _state.toJson());
 
   void _set(TasbihState s) {
+    _advanceTimer?.cancel();
     setState(() => _state = s);
     _saveDebounce?.cancel();
     _saveDebounce = Timer(const Duration(milliseconds: 600), _save);
@@ -76,6 +86,15 @@ class _TasbihSheetState extends State<TasbihSheet> {
       HapticFeedback.selectionClick();
     }
     _set(r.state);
+    // Target met: show it for a moment, then start the next phrase by
+    // itself (a tap meanwhile moves on at once, see TasbihState.tap).
+    if (r.reached) {
+      _advanceTimer = Timer(advanceDelay, () {
+        if (!mounted || !_state.reachedTarget) return;
+        HapticFeedback.mediumImpact();
+        _set(_state.advanced());
+      });
+    }
   }
 
   String _phraseName(BuildContext context, TasbihPhrase p) =>

@@ -97,6 +97,16 @@ class TasbihState {
     return (state: s, reached: s.reachedTarget, advanced: false);
   }
 
+  /// Target met: move on to the next phrase at 0 (the sheet calls this by
+  /// itself a moment after the target is reached).
+  TasbihState advanced() => reachedTarget
+      ? TasbihState(
+          phrase: TasbihPhrase.values[(phrase.index + 1) % 3],
+          total: total,
+          target: target,
+        )
+      : this;
+
   TasbihState withPhrase(TasbihPhrase p) =>
       TasbihState(phrase: p, count: 0, total: total, target: target);
 
