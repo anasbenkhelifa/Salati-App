@@ -296,9 +296,7 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
       for (int i = 0; i < leadingBlanks; i++) const SizedBox(),
       for (int d = 1; d <= daysInMonth; d++) _dayCell(d),
     ];
-    // Always 6 week rows: a 5-row month made the sheet shorter, so the
-    // header and paging arrows jumped under the finger while paging.
-    while (cells.length < 6 * 7) {
+    while (cells.length % 7 != 0) {
       cells.add(const SizedBox());
     }
 
