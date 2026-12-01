@@ -1,23 +1,38 @@
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_motion.dart';
-import 'glass_container.dart';
+import '../../core/tour/app_tour_service.dart';
 import '../../core/localization/strings.dart';
+import 'liquid_glass.dart';
 
-/// Custom floating glassmorphism bottom navigation bar.
-/// The indicator is a glass pill that stretches while it travels between
-/// icons and settles back behind the active one, with a glow bloom on the
-/// active icon.
+/// Floating liquid-glass bottom navigation bar.
+///
+/// The selection is a clear glass LENS (rim light + sheen, a hint of the
+/// accent) that follows the [pageController]'s live scroll position while
+/// the user swipes between pages, and the page animation after a tap. It
+/// stretches wider and flatter with its speed, like jelly, and settles with
+/// a small spring. A soft bloom under the bar follows it. Dragging a finger
+/// along the bar slides the lens and opens the tab under it on release.
+///
+/// Reduce motion: the lens just moves (no stretch, spring or swell).
 class FloatingNavBar extends StatefulWidget {
   final int currentIndex;
   final Function(int) onTap;
+
+  /// The pages' controller; the lens tracks its position. Without one (or
+  /// before it is attached) the lens animates on [currentIndex] changes.
+  final PageController? pageController;
 
   const FloatingNavBar({
     super.key,
     required this.currentIndex,
     required this.onTap,
+    this.pageController,
   });
 
   // Nav bar height for external padding calculations
@@ -28,14 +43,39 @@ class FloatingNavBar extends StatefulWidget {
   static const double maxWidth = 552;
 
   @override
-  State<FloatingNavBar> createState() => _FloatingNavBarState();
+  State<FloatingNavBar> createState() => FloatingNavBarState();
 }
 
-class _FloatingNavBarState extends State<FloatingNavBar>
-    with SingleTickerProviderStateMixin {
+/// Live state of the lens, repainted without rebuilding the bar.
+class _Lens extends ChangeNotifier {
+  _Lens(this.position);
+
+  /// Center, in item-index space (0 = Qibla … 3 = Settings).
+  double position;
+
+  /// 1 at rest; > 1 wider/flatter while travelling, < 1 in the rebound.
+  double stretch = 1;
+
+  /// Press swell while a finger drags it (0..~1).
+  double swell = 0;
+
+  void set(double position, double stretch, double swell) {
+    if (position == this.position &&
+        stretch == this.stretch &&
+        swell == this.swell) {
+      return;
+    }
+    this.position = position;
+    this.stretch = stretch;
+    this.swell = swell;
+    notifyListeners();
+  }
+}
+
+class FloatingNavBarState extends State<FloatingNavBar>
+    with TickerProviderStateMixin {
   static const int _itemCount = 4;
-  static const double _indicatorWidth = 52;
-  static const double _indicatorHeight = 46;
+  static const double _lensHeight = 54;
 
   // Icon definitions
   static const List<IconData> _icons = [
@@ -60,57 +100,261 @@ class _FloatingNavBarState extends State<FloatingNavBar>
     Icons.settings,
   ];
 
-  late final AnimationController _controller;
+  // Stretch spring (underdamped: a small jelly rebound when it stops)
+  static const double _stiffness = 320;
+  static final double _damping = 2 * 0.42 * math.sqrt(_stiffness);
+
+  /// Index animation used when there is no page position to follow.
+  late final AnimationController _fallback;
   late double _fromIndex;
   late double _toIndex;
+
+  /// Hand-off from the finger back to the page position after a drag.
+  late final AnimationController _handoff;
+  double _handoffFrom = 0;
+
+  /// Swell while dragging.
+  late final AnimationController _swell;
+
+  /// Drives the lens physics; runs only while something moves.
+  late final Ticker _ticker;
+  late final _Lens _lens;
+
+  double? _dragPos;
+  Duration? _lastElapsed;
+  late double _lastSource;
+  double _velocity = 0;
+  double _stretch = 1;
+  double _stretchVelocity = 0;
+  bool _reduceMotion = false;
+
+  /// Lens center in item-index space (for tests).
+  @visibleForTesting
+  double get lensPosition => _lens.position;
+
+  /// Lens stretch (for tests).
+  @visibleForTesting
+  double get lensStretch => _lens.stretch;
 
   @override
   void initState() {
     super.initState();
     _fromIndex = _toIndex = widget.currentIndex.toDouble();
-    _controller = AnimationController(vsync: this, duration: AppMotion.normal)
-      ..value = 1.0;
+    _fallback =
+        AnimationController(vsync: this, duration: AppMotion.normal)
+          ..value = 1.0
+          ..addListener(_onSourceChanged);
+    _handoff =
+        AnimationController(vsync: this, duration: AppMotion.normal)
+          ..value = 1.0
+          ..addListener(_onSourceChanged);
+    _swell = AnimationController.unbounded(vsync: this)
+      ..addListener(_onSourceChanged);
+    _ticker = createTicker(_onTick);
+    _lastSource = _source;
+    _lens = _Lens(_lastSource);
+    widget.pageController?.addListener(_onSourceChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
   }
 
   @override
   void didUpdateWidget(FloatingNavBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.pageController != widget.pageController) {
+      oldWidget.pageController?.removeListener(_onSourceChanged);
+      widget.pageController?.addListener(_onSourceChanged);
+      _wake();
+    }
     if (widget.currentIndex != oldWidget.currentIndex) {
-      // Retarget from wherever the pill currently is, so rapid taps and
-      // swipes stay fluid instead of jumping
-      _fromIndex = _animatedIndex;
+      // Retarget from wherever the lens currently is, so rapid taps stay
+      // fluid instead of jumping
+      _fromIndex = _fallbackIndex;
       _toIndex = widget.currentIndex.toDouble();
-      _controller.forward(from: 0);
+      if (_reduceMotion) {
+        _fallback.value = 1;
+      } else {
+        _fallback.forward(from: 0);
+      }
+      _wake();
     }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    widget.pageController?.removeListener(_onSourceChanged);
+    _ticker.dispose();
+    _fallback.dispose();
+    _handoff.dispose();
+    _swell.dispose();
+    _lens.dispose();
     super.dispose();
   }
 
-  /// Current interpolated position of the pill in item-index space.
-  double get _animatedIndex {
-    final t = AppMotion.glide.transform(_controller.value);
+  double get _fallbackIndex {
+    final t = AppMotion.glide.transform(_fallback.value);
     return lerpDouble(_fromIndex, _toIndex, t)!;
   }
 
-  /// Stretch factor: 1.0 at rest, peaks mid-flight, scaled by how far the
-  /// pill is traveling (a 3-tab jump stretches more than a neighbor hop).
-  double get _stretch {
-    final distance = (_toIndex - _fromIndex).abs().clamp(0.0, 3.0);
-    if (distance == 0) return 1.0;
-    final peak = 0.35 + 0.18 * distance;
-    return 1.0 + peak * math.sin(math.pi * _controller.value);
+  /// The pages' live position, when the controller is attached and laid out.
+  double? get _pagePosition {
+    final c = widget.pageController;
+    if (c == null || !c.hasClients || c.positions.length != 1) return null;
+    final p = c.position;
+    if (!p.hasContentDimensions || !p.hasViewportDimension) return null;
+    if (p.viewportDimension <= 0) return null;
+    return c.page?.clamp(0.0, _itemCount - 1.0);
+  }
+
+  /// Where the lens should be right now.
+  double get _source {
+    final page = _pagePosition ?? _fallbackIndex;
+    final drag = _dragPos;
+    if (drag != null) return drag;
+    if (_handoff.isAnimating) {
+      final t = AppMotion.enter.transform(_handoff.value);
+      return lerpDouble(_handoffFrom, page, t)!;
+    }
+    return page;
+  }
+
+  void _wake() {
+    if (!mounted) return;
+    if (!_ticker.isActive) {
+      _lastElapsed = null;
+      _ticker.start();
+    }
+  }
+
+  /// The page (or finger, or an animation) moved: place the lens right
+  /// away — the ticker may already have run this frame — and let the
+  /// ticker update the stretch physics.
+  void _onSourceChanged() {
+    if (!mounted) return;
+    _lens.set(_source, _lens.stretch, _reduceMotion ? 0.0 : _swell.value);
+    _wake();
+  }
+
+  void _onTick(Duration elapsed) {
+    final dt =
+        _lastElapsed == null
+            ? 1 / 60
+            : ((elapsed - _lastElapsed!).inMicroseconds / 1e6).clamp(
+              1 / 240,
+              1 / 20,
+            );
+    _lastElapsed = elapsed;
+
+    final s = _source;
+    final moved = s - _lastSource;
+    _lastSource = s;
+
+    if (_reduceMotion) {
+      _velocity = 0;
+      _stretch = 1;
+      _stretchVelocity = 0;
+    } else {
+      // Smoothed speed (items/second) → target stretch, followed by a
+      // damped spring so it wobbles a little as it settles
+      // A jump of most of a tab in one frame (jumpToPage from a launcher
+      // shortcut) is a teleport, not speed: no wobble for it
+      final speed = moved.abs() > 0.75 ? 0.0 : moved / dt;
+      _velocity += (speed - _velocity) * 0.4;
+      final target = 1 + math.min(_velocity.abs() * 0.16, 0.6);
+      var remaining = dt;
+      while (remaining > 1e-6) {
+        final h = math.min(remaining, 1 / 240);
+        final accel =
+            -_stiffness * (_stretch - target) - _damping * _stretchVelocity;
+        _stretchVelocity += accel * h;
+        _stretch += _stretchVelocity * h;
+        remaining -= h;
+      }
+    }
+
+    final swell = _reduceMotion ? 0.0 : _swell.value;
+    final busy =
+        moved.abs() > 1e-5 ||
+        _dragPos != null ||
+        _handoff.isAnimating ||
+        _fallback.isAnimating ||
+        _swell.isAnimating;
+    if (!busy &&
+        (_stretch - 1).abs() < 0.002 &&
+        _stretchVelocity.abs() < 0.02 &&
+        _velocity.abs() < 0.01) {
+      _velocity = 0;
+      _stretch = 1;
+      _stretchVelocity = 0;
+      _lens.set(s, 1, swell);
+      _ticker.stop();
+      return;
+    }
+    _lens.set(s, _stretch, swell);
+  }
+
+  // ---- Drag along the bar ----
+
+  double _indexAt(double dx, double itemWidth) =>
+      (dx / itemWidth - 0.5).clamp(0.0, _itemCount - 1.0);
+
+  void _onDragStart(DragStartDetails d, double itemWidth) {
+    _dragPos = _indexAt(d.localPosition.dx, itemWidth);
+    _setSwell(1);
+    _onSourceChanged();
+  }
+
+  void _onDragUpdate(DragUpdateDetails d, double itemWidth) {
+    final before = _dragPos;
+    if (before == null) return;
+    final next = _indexAt(d.localPosition.dx, itemWidth);
+    if (before.round() != next.round()) HapticFeedback.selectionClick();
+    _dragPos = next;
+    _onSourceChanged();
+  }
+
+  void _onDragEnd() {
+    final pos = _dragPos;
+    if (pos == null) return;
+    _dragPos = null;
+    _setSwell(0);
+    final index = pos.round();
+    if (_reduceMotion) {
+      _handoff.value = 1;
+    } else {
+      _handoffFrom = pos;
+      _handoff.forward(from: 0);
+    }
+    if (index != widget.currentIndex) widget.onTap(index);
+    _wake();
+  }
+
+  void _setSwell(double target) {
+    if (_reduceMotion) {
+      _swell.value = 0;
+      return;
+    }
+    _swell.animateWith(
+      SpringSimulation(
+        AppMotion.liquidPress,
+        _swell.value,
+        target,
+        _swell.velocity,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final isLightMode = AppTheme.isLightMode;
     // Float above the system navigation bar (gesture pill / 3-button bar)
     // and clear display cutouts in landscape.
     final inset = MediaQuery.viewPaddingOf(context);
+    final glow = AppTheme.currentActiveGlow;
+    final lensStyle = LiquidGlassStyle.lens(accent: glow);
 
     return Positioned(
       left: 24 + inset.left,
@@ -122,86 +366,91 @@ class _FloatingNavBarState extends State<FloatingNavBar>
         heightFactor: 1,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: FloatingNavBar.maxWidth),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(32),
-            // Content-only glass: page content never slides under the nav bar
-            // (pages are padded above it), so a BackdropFilter here would only
-            // re-blur the already-soft animated background every frame for
-            // nothing. The translucent fill + lit edge carry the glass look.
-            child: GlassStyle(
-              isBlurLayer: false,
-              isContentLayer: true,
-              child: GlassContainer(
-                height: FloatingNavBar.navBarHeight,
-                borderRadius: 32,
-                // Force LTR so icons are always: Qibla, Home, PrayerTimes, Settings
-                child: Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final itemWidth = constraints.maxWidth / _itemCount;
-
-                      return AnimatedBuilder(
-                        animation: _controller,
-                        builder: (context, _) {
-                          final pillWidth = _indicatorWidth * _stretch;
-                          final pillCenter =
-                              (_animatedIndex * itemWidth) + itemWidth / 2;
-
-                          return Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              // Layer 1: morphing accent-gradient pill with glow
-                              Positioned(
-                                left: pillCenter - pillWidth / 2,
-                                child: Container(
-                                  width: pillWidth,
-                                  height: _indicatorHeight,
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors:
-                                          AppTheme.currentAccentGradient.colors
-                                              .map(
-                                                (c) => c.withValues(
-                                                  alpha:
-                                                      isLightMode ? 0.18 : 0.30,
-                                                ),
-                                              )
-                                              .toList(),
-                                    ),
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                      color: AppTheme.currentActiveGlow
-                                          .withValues(alpha: 0.55),
-                                      width: 1.2,
-                                    ),
-                                    boxShadow: AppTheme.glowShadow(
-                                      intensity: 1.2,
-                                    ),
+          // Force LTR so icons are always: Qibla, Home, PrayerTimes, Settings
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final itemWidth = constraints.maxWidth / _itemCount;
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    // Bloom pooling under the bar, following the lens
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: _BloomPainter(
+                              lens: _lens,
+                              itemWidth: itemWidth,
+                              color: glow,
+                              strength: AppTheme.isLightMode ? 0.16 : 0.30,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // The bar: painted liquid glass. No BackdropFilter —
+                    // pages never slide under it, and the background below
+                    // animates every frame.
+                    const Positioned.fill(child: _BarBody()),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(32),
+                      child: SizedBox(
+                        height: FloatingNavBar.navBarHeight,
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: RepaintBoundary(
+                                child: CustomPaint(
+                                  painter: _LensPainter(
+                                    lens: _lens,
+                                    itemWidth: itemWidth,
+                                    height: _lensHeight,
+                                    style: lensStyle,
                                   ),
                                 ),
                               ),
-
-                              // Layer 2: row of icons (on top)
-                              Row(
-                                children: List.generate(_itemCount, (index) {
-                                  return _buildNavItem(
-                                    context,
-                                    index,
-                                    isLightMode,
-                                  );
-                                }),
+                            ),
+                            ValueListenableBuilder<bool>(
+                              valueListenable: AppTourService.running,
+                              builder:
+                                  (context, tourRunning, row) =>
+                                      GestureDetector(
+                                        behavior: HitTestBehavior.translucent,
+                                        // The tour drives the pages itself
+                                        onHorizontalDragStart:
+                                            tourRunning
+                                                ? null
+                                                : (d) =>
+                                                    _onDragStart(d, itemWidth),
+                                        onHorizontalDragUpdate:
+                                            tourRunning
+                                                ? null
+                                                : (d) =>
+                                                    _onDragUpdate(d, itemWidth),
+                                        onHorizontalDragEnd:
+                                            tourRunning
+                                                ? null
+                                                : (_) => _onDragEnd(),
+                                        onHorizontalDragCancel:
+                                            tourRunning ? null : _onDragEnd,
+                                        child: row,
+                                      ),
+                              child: Row(
+                                children: List.generate(
+                                  _itemCount,
+                                  (index) => _buildNavItem(context, index),
+                                ),
                               ),
-                            ],
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ),
-              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -209,16 +458,13 @@ class _FloatingNavBarState extends State<FloatingNavBar>
     );
   }
 
-  /// Individual nav item; the active icon scales up with a glow bloom.
-  Widget _buildNavItem(BuildContext context, int index, bool isLightMode) {
+  /// Individual nav item: the icon brightens as the lens nears it; the
+  /// selected one fills in and scales up.
+  Widget _buildNavItem(BuildContext context, int index) {
     final isActive = widget.currentIndex == index;
     final glowColor = AppTheme.currentActiveGlow;
-
-    final inactiveColor =
-        isLightMode
-            ? AppTheme.lightTextSecondary
-            : Colors.white.withValues(alpha: 0.6);
-
+    final inactiveColor = AppTheme.currentTextMuted;
+    final isLightMode = AppTheme.isLightMode;
     final label = t(context, _labelKeys[index]);
 
     return Expanded(
@@ -238,27 +484,37 @@ class _FloatingNavBarState extends State<FloatingNavBar>
                 duration: AppMotion.fast,
                 curve: AppMotion.pop,
                 scale: isActive ? 1.15 : 1.0,
-                child: AnimatedSwitcher(
-                  duration: AppMotion.fast,
-                  switchInCurve: AppMotion.enter,
-                  switchOutCurve: AppMotion.exit,
-                  child: Icon(
-                    isActive ? _activeIcons[index] : _icons[index],
-                    key: ValueKey(isActive),
-                    color: isActive ? glowColor : inactiveColor,
-                    size: 26,
-                    shadows:
-                        isActive
-                            ? [
-                              Shadow(
-                                color: glowColor.withValues(
-                                  alpha: isLightMode ? 0.5 : 0.9,
-                                ),
-                                blurRadius: 14,
-                              ),
-                            ]
-                            : null,
-                  ),
+                child: ListenableBuilder(
+                  listenable: _lens,
+                  builder: (context, _) {
+                    final near = (1 - (_lens.position - index).abs()).clamp(
+                      0.0,
+                      1.0,
+                    );
+                    final color = Color.lerp(inactiveColor, glowColor, near)!;
+                    return AnimatedSwitcher(
+                      duration: AppMotion.fast,
+                      switchInCurve: AppMotion.enter,
+                      switchOutCurve: AppMotion.exit,
+                      child: Icon(
+                        isActive ? _activeIcons[index] : _icons[index],
+                        key: ValueKey(isActive),
+                        color: color,
+                        size: 26,
+                        shadows:
+                            near > 0.05
+                                ? [
+                                  Shadow(
+                                    color: glowColor.withValues(
+                                      alpha: (isLightMode ? 0.45 : 0.85) * near,
+                                    ),
+                                    blurRadius: 14,
+                                  ),
+                                ]
+                                : null,
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -267,4 +523,112 @@ class _FloatingNavBarState extends State<FloatingNavBar>
       ),
     );
   }
+}
+
+/// The bar's glass body (static; repaints only on theme changes).
+class _BarBody extends StatelessWidget {
+  const _BarBody();
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: CustomPaint(
+        painter: LiquidGlassPainter(
+          style: LiquidGlassStyle.bar(),
+          borderRadius: 32,
+        ),
+      ),
+    );
+  }
+}
+
+/// The clear glass lens, morphing with speed and swelling under a finger.
+class _LensPainter extends CustomPainter {
+  _LensPainter({
+    required this.lens,
+    required this.itemWidth,
+    required this.height,
+    required this.style,
+  }) : super(repaint: lens);
+
+  final _Lens lens;
+  final double itemWidth;
+  final double height;
+  final LiquidGlassStyle style;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final baseWidth = (itemWidth - 12).clamp(52.0, 84.0);
+    final stretch = lens.stretch;
+    final swell = 1 + 0.1 * lens.swell;
+    var w = baseWidth * stretch * swell;
+    final h = math.min(
+      height * swell / math.pow(stretch.clamp(0.5, 2.0), 0.4),
+      size.height - 6,
+    );
+    final cx = (lens.position + 0.5) * itemWidth;
+    // Squash against the bar's ends instead of sliding out of it
+    const margin = 6.0;
+    var left = cx - w / 2;
+    var right = cx + w / 2;
+    if (left < margin) left = margin;
+    if (right > size.width - margin) right = size.width - margin;
+    w = math.max(right - left, h);
+    final rect = Rect.fromLTWH(left, (size.height - h) / 2, w, h);
+    paintLiquidGlass(canvas, liquidShape(rect), style);
+  }
+
+  @override
+  bool shouldRepaint(_LensPainter old) =>
+      old.lens != lens ||
+      old.itemWidth != itemWidth ||
+      old.height != height ||
+      old.style != style;
+}
+
+/// Soft accent light pooling under the bar beneath the lens.
+class _BloomPainter extends CustomPainter {
+  _BloomPainter({
+    required this.lens,
+    required this.itemWidth,
+    required this.color,
+    required this.strength,
+  }) : super(repaint: lens);
+
+  final _Lens lens;
+  final double itemWidth;
+  final Color color;
+  final double strength;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = (lens.position + 0.5) * itemWidth;
+    final radius = itemWidth * 0.95 * (0.85 + 0.15 * lens.stretch);
+    final center = Offset(cx, size.height + 2);
+    canvas.save();
+    // An ellipse: wide and low, like light spilling onto a surface
+    canvas.translate(center.dx, center.dy);
+    canvas.scale(1, 0.55);
+    canvas.drawCircle(
+      Offset.zero,
+      radius,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            color.withValues(alpha: strength),
+            color.withValues(alpha: strength * 0.35),
+            color.withValues(alpha: 0),
+          ],
+          stops: const [0.0, 0.45, 1.0],
+        ).createShader(Rect.fromCircle(center: Offset.zero, radius: radius)),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_BloomPainter old) =>
+      old.lens != lens ||
+      old.itemWidth != itemWidth ||
+      old.color != color ||
+      old.strength != strength;
 }

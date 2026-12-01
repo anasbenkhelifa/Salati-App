@@ -503,10 +503,12 @@ class _AppShellState extends State<AppShell> {
                       ),
                     ),
                   ),
-                  // Floating nav bar - synced with PageView
+                  // Floating nav bar - its lens follows the PageView's
+                  // live scroll position
                   FloatingNavBar(
                     currentIndex: _currentIndex,
                     onTap: _onNavTapped,
+                    pageController: _pageController,
                   ),
 
                   // Startup reveal: a veil matching the background that
