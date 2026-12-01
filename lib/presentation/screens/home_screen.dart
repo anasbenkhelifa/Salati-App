@@ -226,13 +226,19 @@ class _HomeScreenState extends State<HomeScreen>
           final dashboard = _buildPrayerDashboardSection(context);
 
           // Short viewports (landscape, split screen): scroll with a
-          // compact clock rather than squeezing the dashboard.
+          // compact clock rather than squeezing the dashboard. Very short
+          // ones (a phone in landscape: ~230dp) drop the analog clock so the
+          // next prayer and countdown stay visible without scrolling — the
+          // digital time is still in the header.
           if (constraints.maxHeight < 380) {
             return SingleChildScrollView(
               child: Column(
                 children: [
                   header,
-                  SizedBox(height: 180, child: clockFace),
+                  if (constraints.maxHeight >= 300)
+                    SizedBox(height: 180, child: clockFace)
+                  else
+                    const SizedBox(height: 12),
                   dashboard,
                 ],
               ),
@@ -322,7 +328,9 @@ class _HomeScreenState extends State<HomeScreen>
                 Flexible(
                   child: Text(
                     dateStr,
-                    maxLines: 1,
+                    // On its own line at 200% text the date can still be
+                    // a little too long ("…1448 AH"): wrap, don't cut
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: AppTheme.currentActiveGlow,
