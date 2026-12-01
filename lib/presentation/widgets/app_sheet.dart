@@ -659,7 +659,10 @@ class GradientButton extends StatelessWidget {
             onTap: onPressed,
             borderRadius: BorderRadius.circular(16),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 14),
+              // Horizontal padding: where the parent doesn't stretch the
+              // button (Hijri date sheet) it shrank to its label and the
+              // rounded corners clipped Arabic "تم".
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
