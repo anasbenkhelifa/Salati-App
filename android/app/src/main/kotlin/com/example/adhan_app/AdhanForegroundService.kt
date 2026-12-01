@@ -214,8 +214,20 @@ class AdhanForegroundService : Service() {
                 }
                 updateNotificationFromCache(force = false)
             }
-            handler.postDelayed(this, TICK_MS)
+            handler.postDelayed(this, nextTickDelay())
         }
+    }
+
+    /** Set by computeLiveContent while the countdown is text (DigitStyle). */
+    private var textTimerAnchor: Long? = null
+    private var textTimerCountsUp = false
+
+    /** [TICK_MS], or less so a text countdown changes right on the minute. */
+    private fun nextTickDelay(): Long {
+        val anchor = textTimerAnchor ?: return TICK_MS
+        val elapsed = Math.abs(anchor - System.currentTimeMillis()) % 60_000L
+        val untilChange = if (textTimerCountsUp) 60_000L - elapsed else elapsed
+        return (untilChange + 250L).coerceIn(1_000L, TICK_MS)
     }
     
     override fun onCreate() {
@@ -1174,7 +1186,10 @@ class AdhanForegroundService : Service() {
         val stateKey: String,
         /** Promote as an Android 16 Live Update (opt-in, last minutes only). */
         val promoted: Boolean = false,
-        val lang: String = "en"
+        val lang: String = "en",
+        /** False on phones whose locale draws non-Latin digits: the
+         *  countdown is then in [body] (see DigitStyle), not a chronometer. */
+        val useChronometer: Boolean = true
     )
 
     /**
@@ -1224,6 +1239,20 @@ class AdhanForegroundService : Service() {
                 else -> " • Open the app to update times"
             }
         }
+        // The system chronometer would draw the device locale's digits
+        // (Arabic-Indic on e.g. ar-EG); the app always shows 0-9. Write the
+        // countdown into the text instead: it changes once a minute, so the
+        // ticker re-posts it then (it is part of the state key).
+        val anchor = status.anchorMillis
+        val useChronometer = anchor == null || DigitStyle.systemUsesWesternDigits()
+        textTimerAnchor = if (useChronometer) null else anchor
+        textTimerCountsUp = status.isGrace
+        if (!useChronometer && anchor != null) {
+            body += " • " + DigitStyle.countdownText(
+                if (status.isGrace) now - anchor else anchor - now,
+                countUp = status.isGrace
+            )
+        }
         val promoted = LiveUpdate.shouldPromote(this, status.anchorMillis, status.isGrace, now)
         return LiveContent(
             title = title,
@@ -1232,7 +1261,8 @@ class AdhanForegroundService : Service() {
             countDown = !status.isGrace,
             stateKey = "$title|$body|${status.anchorMillis}|${status.isGrace}|$promoted",
             promoted = promoted,
-            lang = lang
+            lang = lang,
+            useChronometer = useChronometer
         )
     }
 
@@ -1361,7 +1391,7 @@ class AdhanForegroundService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
 
         val anchor = content.whenMillis
-        if (anchor != null) {
+        if (anchor != null && content.useChronometer) {
             // System-drawn ticking timer: counts down to the next prayer, or
             // up from the last one during the grace window.
             builder.setWhen(anchor)
