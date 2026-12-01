@@ -136,6 +136,36 @@ class AdhanForegroundService : Service() {
     private var maxVolumeOverrideEnabled = false
     private var savedAlarmVolume: Int = -1  // To restore after playback
 
+    // Gentle start: the player's own gain ramps up (see AdhanFadeIn). Only
+    // ever applied to the player it was started for, and cancelled on every
+    // stop path; a new player always starts from an explicit gain.
+    private var fadeInEnabled = false
+    private var fadeInPlayer: MediaPlayer? = null
+    private var fadeInStartedAt = 0L
+    private val fadeInRunnable = object : Runnable {
+        override fun run() {
+            val player = fadeInPlayer ?: return
+            if (!isAdhanPlaying || mediaPlayer !== player || !playerStarted) {
+                fadeInPlayer = null
+                return
+            }
+            // Driven by elapsed time, not step count: a late tick catches up
+            val elapsed = android.os.SystemClock.elapsedRealtime() - fadeInStartedAt
+            val gain = AdhanFadeIn.gainAt(elapsed)
+            try {
+                player.setVolume(gain, gain)
+            } catch (e: IllegalStateException) {
+                fadeInPlayer = null
+                return
+            }
+            if (AdhanFadeIn.isRunning(elapsed)) {
+                handler.postDelayed(this, AdhanFadeIn.STEP_MS)
+            } else {
+                fadeInPlayer = null
+            }
+        }
+    }
+
     // Held from the adhan trigger until playback ends/fails, so the CPU
     // can't suspend between the alarm and the first audio frame.
     private var playbackWakeLock: android.os.PowerManager.WakeLock? = null
@@ -425,6 +455,9 @@ class AdhanForegroundService : Service() {
             return
         }
 
+        // Gentle start (player gain ramp; independent of the override below)
+        fadeInEnabled = prefs.getBoolean(AdhanFadeIn.PREF_KEY, false)
+
         // Check max volume override setting
         maxVolumeOverrideEnabled = prefs.getBoolean("flutter.max_volume_override", false)
         if (maxVolumeOverrideEnabled) {
@@ -472,6 +505,7 @@ class AdhanForegroundService : Service() {
      * (e.g. unsupported codec) fall back to the bundled adhan once.
      */
     private fun preparePlayer(path: String, isAsset: Boolean): Boolean {
+        cancelFadeIn()
         mediaPlayer?.release()
         mediaPlayer = null
         val player = MediaPlayer()
@@ -500,8 +534,13 @@ class AdhanForegroundService : Service() {
                 handler.postDelayed({
                     try {
                         if (isAdhanPlaying && mediaPlayer === player) {
+                            // Explicit start gain either way: quiet for the
+                            // gentle start, full otherwise
+                            val startGain = if (fadeInEnabled) AdhanFadeIn.START_GAIN else 1f
+                            player.setVolume(startGain, startGain)
                             player.start()
                             playerStarted = true
+                            if (fadeInEnabled) startFadeIn(player)
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error starting playback after delay: ${e.message}")
@@ -533,6 +572,26 @@ class AdhanForegroundService : Service() {
             try { player.release() } catch (_: Exception) {}
             if (mediaPlayer === player) mediaPlayer = null
             return false
+        }
+    }
+
+    private fun startFadeIn(player: MediaPlayer) {
+        cancelFadeIn()
+        fadeInPlayer = player
+        fadeInStartedAt = android.os.SystemClock.elapsedRealtime()
+        handler.postDelayed(fadeInRunnable, AdhanFadeIn.STEP_MS)
+    }
+
+    /**
+     * Stop the gain ramp. If its player is still the live, started one, it
+     * jumps to full gain so a cancelled ramp can never leave the adhan quiet.
+     */
+    private fun cancelFadeIn() {
+        handler.removeCallbacks(fadeInRunnable)
+        val player = fadeInPlayer ?: return
+        fadeInPlayer = null
+        if (player === mediaPlayer && playerStarted) {
+            try { player.setVolume(1f, 1f) } catch (_: IllegalStateException) {}
         }
     }
 
@@ -612,6 +671,7 @@ class AdhanForegroundService : Service() {
         
         // Unregister hardware stop listeners first
         unregisterHardwareStopListeners()
+        cancelFadeIn()
         
         val player = mediaPlayer
         mediaPlayer = null

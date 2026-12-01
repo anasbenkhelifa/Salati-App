@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_theme_provider.dart';
@@ -27,8 +29,100 @@ class LivingBackground extends StatefulWidget {
 
   const LivingBackground({super.key, this.pageController, this.eventTint});
 
+  static final ValueNotifier<LivingBackdrop?> _backdrop = ValueNotifier(null);
+
+  /// Read-only access to the live background's baked pattern, so surfaces
+  /// that cover it (modal sheets) can show a frozen, screen-aligned copy of
+  /// it as "frosted glass" instead of running a BackdropFilter. Null until
+  /// the first bake finishes, and while no LivingBackground is mounted.
+  static ValueListenable<LivingBackdrop?> get backdrop => _backdrop;
+
+  /// Line colour of the rosette pattern for the current theme.
+  static Color patternLineColor(Color? eventTint) =>
+      _LivingBackgroundPainter.latticeLineColor(eventTint);
+
+  /// Publishes a backdrop built from [image] (cloned), or withdraws it when
+  /// null — a test can't mount the real background and await its bake.
+  @visibleForTesting
+  static void debugPublishBackdrop(ui.Image? image, Size size) {
+    _publish(
+      image == null
+          ? null
+          : LivingBackdrop._(
+              image.clone(),
+              size,
+              Offset.zero,
+              () => 0,
+              () => null,
+            ),
+    );
+  }
+
+  static void _publish(LivingBackdrop? next) {
+    final previous = _backdrop.value;
+    _backdrop.value = next;
+    if (previous == null || identical(previous, next)) return;
+    // Listeners rebuild in the next frame: release the old handle only
+    // after that frame, so nothing paints a disposed image meanwhile.
+    WidgetsBinding.instance.addPostFrameCallback((_) => previous._dispose());
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   @override
   State<LivingBackground> createState() => _LivingBackgroundState();
+}
+
+/// A frozen view of [LivingBackground]'s baked rosette pattern.
+///
+/// Holds its own handle on the baked image (the background may re-bake and
+/// dispose its copy at any time). Painting it is a single clipped
+/// `drawImage` — no blur, no path stroking.
+class LivingBackdrop {
+  LivingBackdrop._(
+    this._image,
+    this.size,
+    this.origin,
+    this._phase,
+    this._pageController,
+  );
+
+  ui.Image? _image;
+
+  /// Size of the background layer the pattern was baked for.
+  final Size size;
+
+  /// The background layer's top-left corner in global coordinates.
+  final Offset origin;
+
+  /// Ambient phase (0..1) of the drift, read when painting.
+  final double Function() _phase;
+  final PageController? Function() _pageController;
+
+  bool get isDisposed => _image == null;
+
+  /// Paints the pattern so it lines up with the live background, onto a
+  /// canvas where global (0, 0) sits at [screenOrigin].
+  void paintPattern(Canvas canvas, Offset screenOrigin, {double opacity = 1}) {
+    final image = _image;
+    if (image == null) return;
+    final shift = _LivingBackgroundPainter.latticeImageOffset(
+      size,
+      _phase(),
+      _pageController(),
+    );
+    canvas.drawImage(
+      image,
+      screenOrigin + origin + shift,
+      Paint()
+        ..filterQuality = FilterQuality.low
+        ..color = Color.fromRGBO(0, 0, 0, opacity.clamp(0.0, 1.0)),
+    );
+  }
+
+  void _dispose() {
+    _image?.dispose();
+    _image = null;
+  }
 }
 
 class _LivingBackgroundState extends State<LivingBackground>
@@ -79,8 +173,41 @@ class _LivingBackgroundState extends State<LivingBackground>
 
   void _onThemeChanged() => _maybeBake();
 
+  LivingBackdrop? _published;
+
+  /// Shares the freshly baked pattern (see [LivingBackground.backdrop]).
+  void _publishBackdrop() {
+    final image = _latticeImage;
+    final size = _bakedSize;
+    if (image == null || size == null) return;
+    final box = context.findRenderObject();
+    final origin = box is RenderBox && box.hasSize && box.attached
+        ? box.localToGlobal(Offset.zero)
+        : Offset.zero;
+    final backdrop = LivingBackdrop._(
+      image.clone(),
+      size,
+      origin,
+      () => _controller.value,
+      // Read when painting: reduce motion may be toggled while it lives
+      () => !mounted || _reduceMotion ? null : widget.pageController,
+    );
+    _published = backdrop;
+    LivingBackground._publish(backdrop);
+  }
+
   @override
   void dispose() {
+    // Withdraw our backdrop outside the tree-locked dispose phase (its
+    // listeners call setState). A newer background may have replaced it.
+    final mine = _published;
+    if (mine != null) {
+      scheduleMicrotask(() {
+        if (identical(LivingBackground._backdrop.value, mine)) {
+          LivingBackground._publish(null);
+        }
+      });
+    }
     AppThemeProvider.instance.removeListener(_onThemeChanged);
     _ambient.dispose();
     _controller.dispose();
@@ -115,6 +242,7 @@ class _LivingBackgroundState extends State<LivingBackground>
         _bakedLineColor = lineColor;
         _baking = false;
       });
+      _publishBackdrop();
       // Theme/size may have changed while baking — converge.
       _maybeBake();
     });
@@ -336,37 +464,44 @@ class _LivingBackgroundPainter extends CustomPainter {
         )!.withValues(alpha: hasPatternImage ? 0.07 : (isOrnate ? 0.15 : 0.11));
   }
 
-  // ===== Rosette field: baked image translated per frame =====
-  void _paintLattice(Canvas canvas, Size size, double t) {
+  /// Parallax: shift ~15% of swipe distance, centered on the Home page (1).
+  static double _parallax(Size size, PageController? pc) {
+    if (pc == null || !pc.hasClients || !pc.position.haveDimensions) return 0;
+    final parallax = ((pc.page ?? 1.0) - 1.0) * size.width * 0.15;
+    // The lattice only extends latticeMargin past each edge and the drift
+    // already uses up to one tile of it: on wide screens (tablets, Fold
+    // inner displays ≥ ~667dp) unclamped parallax slid past that edge
+    // and exposed a pattern-less strip.
+    return parallax.clamp(-(latticeMargin - _tile), latticeMargin - _tile);
+  }
+
+  /// Where the baked image's pixel (0,0) goes, relative to the background's
+  /// top-left, at ambient phase [t]. Image pixel (0,0) corresponds to
+  /// lattice coordinate (-latticeMargin, -latticeMargin).
+  static Offset latticeImageOffset(Size size, double t, PageController? pc) {
     // Seamless diagonal drift: one full tile per ambient cycle.
     final drift = t * _tile;
+    return Offset(
+      -latticeMargin - drift - _parallax(size, pc),
+      -latticeMargin - drift,
+    );
+  }
 
-    // Parallax: shift ~15% of swipe distance, centered on the Home page (1).
-    double parallax = 0;
-    final pc = pageController;
-    if (pc != null && pc.hasClients && pc.position.haveDimensions) {
-      parallax = ((pc.page ?? 1.0) - 1.0) * size.width * 0.15;
-      // The lattice only extends latticeMargin past each edge and the drift
-      // already uses up to one tile of it: on wide screens (tablets, Fold
-      // inner displays ≥ ~667dp) unclamped parallax slid past that edge
-      // and exposed a pattern-less strip.
-      parallax = parallax.clamp(
-        -(latticeMargin - _tile),
-        latticeMargin - _tile,
-      );
-    }
-
+  // ===== Rosette field: baked image translated per frame =====
+  void _paintLattice(Canvas canvas, Size size, double t) {
     final image = latticeImage;
     if (image != null) {
-      // Fast path: one image draw per frame. Image pixel (0,0) corresponds
-      // to lattice coordinate (-latticeMargin, -latticeMargin).
+      // Fast path: one image draw per frame.
       canvas.drawImage(
         image,
-        Offset(-latticeMargin - drift - parallax, -latticeMargin - drift),
+        latticeImageOffset(size, t, pageController),
         Paint()..filterQuality = FilterQuality.low,
       );
       return;
     }
+
+    final drift = t * _tile;
+    final parallax = _parallax(size, pageController);
 
     // Fallback for the first frames while the bake is in flight: stroke the
     // path directly (same as the pre-Phase-5 behavior).

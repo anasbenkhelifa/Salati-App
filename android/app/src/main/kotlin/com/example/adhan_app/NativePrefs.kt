@@ -81,6 +81,7 @@ object NativePrefs {
             val wanted = mutableSetOf(
                 "flutter.app_language", "flutter.cached_city_ar", "flutter.cached_city_en",
                 "flutter.adhan_selections", "flutter.max_volume_override",
+                AdhanFadeIn.PREF_KEY,
                 "flutter.pre_adhan_enabled", "flutter.live_notification_mode"
             )
             prayerKeys.forEach {

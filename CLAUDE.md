@@ -78,6 +78,7 @@ There is NO screen-wide `BackdropFilter`. The frosted look is achieved without p
 - **LivingBackground** (`lib/presentation/widgets/living_background.dart`): animated rosette pattern + auroras. The pattern's softening blur is *baked* into a cached `ui.Image` (re-baked only on size/theme change); ambient repaints are throttled to ~30fps.
 - **Content layer**: `PageView` slides over the background. `GlassStyle(isBlurLayer: false)` signals glass widgets inside to skip their own blur — glass cards are just translucent fills + gradient borders over the already-soft background.
 - The Special theme's static pattern image is blurred once via `ImageFiltered` (raster-cached), not `BackdropFilter`.
+- **Frosted sheets:** `LivingBackground.backdrop` exposes the baked pattern image read-only (`LivingBackdrop`, its own image handle). `AppSheet` paints it screen-aligned under a `SheetFrost` tint (`FrostedSheetSurface`, repainted only while the route animation moves the sheet); without it (first frame, Special theme, tests) the sheet is solid. `test/frosted_sheet_test.dart` checks text contrast on every frosted colour.
 
 Never add a `BackdropFilter` anywhere that sits above `LivingBackground` in long-lived UI — the background animates every frame, so the blur would recompute continuously (this caused real lag in sheets before). Small, short-lived blurs in modal overlays/tooltips are acceptable.
 
@@ -140,7 +141,7 @@ Prayer times are calculated **entirely offline** using the `adhan` Dart package.
 ### Android native layer
 
 - `AdhanAlarmScheduler.scheduleUpcoming()` keeps ONE alarm per prayer armed for its next occurrence (chosen from yesterday/today/tomorrow instants), plus pre-adhan reminders, the midnight refresh and the dynamic-window alarm. It is idempotent — call it from every entry point. Alarms go through `setAlarmSafely()` (exact when permitted, inexact otherwise).
-- `AdhanForegroundService.kt` plays the adhan (FGS type `mediaPlayback` only while playing) and shows the live countdown (FGS type `specialUse`). The countdown is a system chronometer; the notification is re-posted only when its state changes.
+- `AdhanForegroundService.kt` plays the adhan (FGS type `mediaPlayback` only while playing) and shows the live countdown (FGS type `specialUse`). The countdown is a system chronometer; the notification is re-posted only when its state changes. Optional gentle start (`adhan_fade_in`): a player-gain ramp (`AdhanFadeIn`), cancelled on every stop path.
 - `LiveNotification.kt` owns the countdown mode (`live_notification_mode`: 0 off, 1 always, 2 dynamic) natively, so it behaves the same with the app closed. Dart's `LiveNotificationProvider` only signals changes.
 - `NativePrefs` is the only way native code reads prefs: before the first unlock after a reboot (Direct Boot) it serves a device-protected mirror. Components marked `directBootAware` must not touch credential-encrypted storage directly.
 - `PrayerTimeNotifier` posts the one-shot "prayer time" notification (vibrate mode, late alarms, watch mirroring); `HijriText` and `TimeLabels` format native Hijri dates and times.

@@ -26,6 +26,7 @@ class _QiblaScreenState extends State<QiblaScreen>
 
   // Alignment moment: ripple animation while locked on the Qibla
   late final AnimationController _pulseController;
+  late final Animation<double> _breath;
   bool _wasAligned = false;
 
   @override
@@ -35,6 +36,9 @@ class _QiblaScreenState extends State<QiblaScreen>
       vsync: this,
       duration: const Duration(milliseconds: 1600),
     );
+    // The edge glow breathes gently with the ripple (stays at 1 when the
+    // ripple is stopped, e.g. under reduce motion)
+    _breath = _pulseController.drive(const _BreathTween());
     _provider.addListener(_onProviderUpdate);
     // AppTheme colours are static getters: repaint on theme switches
     AppThemeProvider.instance.addListener(_onThemeChanged);
@@ -101,6 +105,22 @@ class _QiblaScreenState extends State<QiblaScreen>
 
   @override
   Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        _buildPage(context),
+        // Soft accent glow around the screen edges while locked onto the
+        // Qibla. Above the content but untouchable and invisible otherwise.
+        Positioned.fill(
+          child: QiblaEdgeGlow(
+            visible: _provider.showsAlignment,
+            breath: _breath,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     return SafeArea(
       child: Column(
         children: [
@@ -601,6 +621,104 @@ class _QiblaScreenState extends State<QiblaScreen>
       ),
     );
   }
+}
+
+/// Gentle inner glow along the screen edges in the accent colour, shown
+/// while the phone points at the Qibla.
+///
+/// Cheap by construction: a static gradient painted once into its own
+/// layer; fading and breathing only change that layer's opacity. It never
+/// takes touches, and at opacity 0 it isn't painted at all. Reduce motion:
+/// it appears and disappears without fading or breathing.
+class QiblaEdgeGlow extends StatelessWidget {
+  final bool visible;
+
+  /// Optional 0..1 opacity multiplier while visible (the breathing).
+  final Animation<double>? breath;
+
+  const QiblaEdgeGlow({super.key, required this.visible, this.breath});
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    Widget glow = RepaintBoundary(
+      child: CustomPaint(
+        painter: _EdgeGlowPainter(
+          color: AppTheme.currentActiveGlow,
+          strength: AppTheme.isLightMode ? 0.30 : 0.42,
+        ),
+        size: Size.infinite,
+      ),
+    );
+    if (breath != null && !reduceMotion) {
+      glow = FadeTransition(opacity: breath!, child: glow);
+    }
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: AnimatedOpacity(
+          opacity: visible ? 1 : 0,
+          duration: reduceMotion
+              ? Duration.zero
+              : Duration(milliseconds: visible ? 450 : 700),
+          curve: Curves.easeOut,
+          child: glow,
+        ),
+      ),
+    );
+  }
+}
+
+/// Opacity 1 → 0.75 → 1 over one ripple cycle.
+class _BreathTween extends Animatable<double> {
+  const _BreathTween();
+
+  @override
+  double transform(double t) => 0.875 + 0.125 * math.cos(2 * math.pi * t);
+}
+
+/// Four edge bands fading inward from [color]; the corners, where two
+/// bands overlap, read a little brighter like a vignette.
+class _EdgeGlowPainter extends CustomPainter {
+  final Color color;
+  final double strength;
+
+  const _EdgeGlowPainter({required this.color, required this.strength});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final depth = math.min(56.0, size.shortestSide * 0.14);
+    final edge = color.withValues(alpha: strength);
+    final mid = color.withValues(alpha: strength * 0.35);
+    final clear = color.withValues(alpha: 0);
+    void band(Rect rect, Alignment from, Alignment to) {
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: from,
+            end: to,
+            colors: [edge, mid, clear],
+            stops: const [0, 0.35, 1],
+          ).createShader(rect),
+      );
+    }
+
+    final w = size.width;
+    final h = size.height;
+    band(Rect.fromLTWH(0, 0, w, depth), Alignment.topCenter,
+        Alignment.bottomCenter);
+    band(Rect.fromLTWH(0, h - depth, w, depth), Alignment.bottomCenter,
+        Alignment.topCenter);
+    band(Rect.fromLTWH(0, 0, depth, h), Alignment.centerLeft,
+        Alignment.centerRight);
+    band(Rect.fromLTWH(w - depth, 0, depth, h), Alignment.centerRight,
+        Alignment.centerLeft);
+  }
+
+  @override
+  bool shouldRepaint(covariant _EdgeGlowPainter old) =>
+      old.color != color || old.strength != strength;
 }
 
 /// The dial's 72 tick marks (every 5°; longer every 30°, longest at the
