@@ -371,18 +371,25 @@ object AdhanAlarmScheduler {
         val days = (-1..1).mapNotNull { getPrayerDay(context, dayOffset(it)) }
         val lastFired = NativePrefs.native(context)
             .getString(KEY_LAST_FIRED_OCCURRENCE, null)
-        return Array(5) { i ->
-            var best: Pair<PrayerDay, Long>? = null
-            for (d in days) {
-                val e = d.epochs[i]
-                if (e <= now) continue
-                // An occurrence that already fired (e.g. an inexact alarm that
-                // ran a little early) must not be re-armed.
-                if (occurrenceKey(i, d) == lastFired) continue
-                if (best == null || e < best.second) best = d to e
-            }
-            best
+        return selectNextOccurrences(days, now, lastFired)
+    }
+
+    /** Pure core of [nextOccurrences] (unit-tested). */
+    fun selectNextOccurrences(
+        days: List<PrayerDay>,
+        now: Long,
+        lastFired: String?
+    ): Array<Pair<PrayerDay, Long>?> = Array(5) { i ->
+        var best: Pair<PrayerDay, Long>? = null
+        for (d in days) {
+            val e = d.epochs[i]
+            if (e <= now) continue
+            // An occurrence that already fired (e.g. an inexact alarm that
+            // ran a little early) must not be re-armed.
+            if (occurrenceKey(i, d) == lastFired) continue
+            if (best == null || e < best.second) best = d to e
         }
+        best
     }
 
     fun occurrenceKey(prayerId: Int, day: PrayerDay): String = "${prayerNames[prayerId]}_${day.dateKey}"
@@ -514,7 +521,8 @@ object AdhanAlarmScheduler {
         }
     }
 
-    private fun prayerDayFromJson(
+    /** Parse one cached day (public for unit tests). */
+    fun prayerDayFromJson(
         dateKey: String,
         date: Calendar,
         json: JSONObject,

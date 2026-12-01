@@ -10,11 +10,15 @@ import java.util.Locale
  */
 object TimeLabels {
     /** [withPeriod]=false omits AM/PM (compact rows where space is tight). */
-    fun format(context: Context, label: String, lang: String, withPeriod: Boolean = true): String {
+    fun format(context: Context, label: String, lang: String, withPeriod: Boolean = true): String =
+        format(label, lang, android.text.format.DateFormat.is24HourFormat(context), withPeriod)
+
+    /** Pure formatter (unit-tested). */
+    fun format(label: String, lang: String, is24h: Boolean, withPeriod: Boolean = true): String {
         val parts = label.trim().split(":")
         val hour = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: return label
         val minute = parts.getOrNull(1)?.trim()?.split(" ")?.get(0)?.toIntOrNull() ?: return label
-        if (android.text.format.DateFormat.is24HourFormat(context)) {
+        if (is24h) {
             return String.format(Locale.US, "%02d:%02d", hour, minute)
         }
         val hour12 = when {

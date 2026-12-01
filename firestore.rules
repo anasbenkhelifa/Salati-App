@@ -1,0 +1,40 @@
+rules_version = '2';
+
+// Salati — Cloud Firestore security rules.
+// The app only ever CREATES documents in `ratings` (in-app rating sheet).
+// Nobody can read, change or delete them from a client; read them in the
+// Firebase console. Deploy with:  firebase deploy --only firestore:rules
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /ratings/{ratingId} {
+      allow read, update, delete: if false;
+
+      allow create: if request.resource.data.keys().hasOnly(
+                         ['stars', 'comment', 'timestamp', 'platform',
+                          'appVersion', 'deviceModel'])
+                    && request.resource.data.keys().hasAll(['stars', 'timestamp'])
+                    && request.resource.data.stars is int
+                    && request.resource.data.stars >= 1
+                    && request.resource.data.stars <= 5
+                    && request.resource.data.timestamp == request.time
+                    && (!('comment' in request.resource.data)
+                        || (request.resource.data.comment is string
+                            && request.resource.data.comment.size() <= 500))
+                    && (!('platform' in request.resource.data)
+                        || (request.resource.data.platform is string
+                            && request.resource.data.platform.size() <= 16))
+                    && (!('appVersion' in request.resource.data)
+                        || (request.resource.data.appVersion is string
+                            && request.resource.data.appVersion.size() <= 32))
+                    && (!('deviceModel' in request.resource.data)
+                        || (request.resource.data.deviceModel is string
+                            && request.resource.data.deviceModel.size() <= 80));
+    }
+
+    // Everything else is closed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

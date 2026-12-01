@@ -56,9 +56,13 @@ object LiveNotification {
     fun isInWindow(context: Context, now: Long): Boolean {
         val next = AdhanAlarmScheduler.nextOccurrences(context, now)
             .filterNotNull().minOfOrNull { it.second }
-        if (next != null && next - now <= WINDOW_BEFORE_MIN * 60_000L) return true
-        val last = lastPrayerEpoch(context, now)
-        return last != null && now - last <= WINDOW_AFTER_MIN * 60_000L
+        return isInWindow(next, lastPrayerEpoch(context, now), now)
+    }
+
+    /** Pure window rule (unit-tested). */
+    fun isInWindow(nextPrayer: Long?, lastPrayer: Long?, now: Long): Boolean {
+        if (nextPrayer != null && nextPrayer - now <= WINDOW_BEFORE_MIN * 60_000L) return true
+        return lastPrayer != null && now - lastPrayer <= WINDOW_AFTER_MIN * 60_000L
     }
 
     /** Most recent prayer instant at or before [now] (yesterday/today). */

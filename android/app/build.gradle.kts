@@ -73,6 +73,11 @@ android {
         }
     }
 
+    testOptions {
+        // android.util.Log etc. return defaults instead of throwing in JVM tests
+        unitTests.isReturnDefaultValues = true
+    }
+
     buildTypes {
         release {
             // Enable R8 code shrinking and optimization
@@ -99,6 +104,10 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
+    // JVM unit tests for the pure scheduling logic (./gradlew testDebugUnitTest)
+    testImplementation("junit:junit:4.13.2")
+    // android.jar's org.json is a stub in local unit tests; use the real one
+    testImplementation("org.json:json:20240303")
     // MediaSession and VolumeProvider for intercepting volume keys
     implementation("androidx.media:media:1.7.0")
 }

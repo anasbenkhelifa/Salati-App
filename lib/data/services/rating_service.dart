@@ -50,13 +50,15 @@ class RatingService {
       final platformName = Platform.isAndroid ? 'android' : (Platform.isIOS ? 'ios' : 'other');
 
       // Save to Firestore (with timeout to prevent infinite hang)
+      // Field limits mirror firestore.rules (anything larger is rejected)
+      String clip(String s, int max) => s.length <= max ? s : s.substring(0, max);
       await _firestore.collection('ratings').add({
-        'stars': stars,
-        'comment': comment.trim(),
+        'stars': stars.clamp(1, 5),
+        'comment': clip(comment.trim(), 500),
         'timestamp': FieldValue.serverTimestamp(),
-        'platform': platformName,
-        'appVersion': appVersion,
-        'deviceModel': deviceModel,
+        'platform': clip(platformName, 16),
+        'appVersion': clip(appVersion, 32),
+        'deviceModel': clip(deviceModel, 80),
       }).timeout(const Duration(seconds: 10));
 
       // Log to Firebase Analytics
