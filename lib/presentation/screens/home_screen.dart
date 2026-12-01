@@ -231,6 +231,11 @@ class _HomeScreenState extends State<HomeScreen>
           // next prayer and countdown stay visible without scrolling — the
           // digital time is still in the header.
           if (constraints.maxHeight < 380) {
+            // An error / permission card is taller than the next-prayer card
+            // and is the only thing to act on: no analog clock then, so it
+            // fits without scrolling on a small phone at large text.
+            final showsError = _prayerProvider.response == null &&
+                _prayerProvider.state != PrayerDataState.loading;
             return SingleChildScrollView(
               child: Column(
                 children: [
@@ -238,7 +243,7 @@ class _HomeScreenState extends State<HomeScreen>
                   // 120dp, not 180: with the date chip on its own line
                   // (small phone, large text) a 180dp clock pushed the
                   // dashboard below the fold.
-                  if (constraints.maxHeight >= 300)
+                  if (constraints.maxHeight >= 300 && !showsError)
                     SizedBox(height: 120, child: clockFace)
                   else
                     const SizedBox(height: 12),
