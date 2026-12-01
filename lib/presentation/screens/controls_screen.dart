@@ -49,6 +49,8 @@ class _ControlsScreenState extends State<ControlsScreen> {
   bool _liveUpdateEnabled = false;
   bool _supportsLiveUpdates = false;
   bool _widgetMaterialYou = false;
+  bool _showSunrise = true;
+  bool _showNightTimes = true;
   bool _supportsMaterialYou = false;
 
   @override
@@ -90,6 +92,8 @@ class _ControlsScreenState extends State<ControlsScreen> {
         _liveNotifMode = prefs.getInt('live_notification_mode') ?? 1;
         _liveUpdateEnabled = prefs.getBool('live_update_enabled') ?? false;
         _widgetMaterialYou = prefs.getBool('widget_material_you') ?? false;
+        _showSunrise = prefs.getBool('show_sunrise') ?? true;
+        _showNightTimes = prefs.getBool('show_night_times') ?? true;
       });
     }
     // Live Updates exist from Android 16 (API 36)
@@ -227,6 +231,35 @@ class _ControlsScreenState extends State<ControlsScreen> {
                             await prefs.setBool('prayer_journal_enabled', val);
                             UiSettings.notifyChanged();
                             await NotificationService().syncPrayedReminders();
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Prayer Times list: sunrise row and night times
+                        AppOptionTile.toggle(
+                          icon: Icons.wb_twilight,
+                          title: t(context, 'showSunrise'),
+                          subtitle: t(context, 'showSunriseDesc'),
+                          value: _showSunrise,
+                          onChanged: (val) async {
+                            HapticFeedback.selectionClick();
+                            setState(() => _showSunrise = val);
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setBool('show_sunrise', val);
+                            UiSettings.notifyChanged();
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        AppOptionTile.toggle(
+                          icon: Icons.nights_stay_outlined,
+                          title: t(context, 'showNightTimes'),
+                          subtitle: t(context, 'showNightTimesDesc'),
+                          value: _showNightTimes,
+                          onChanged: (val) async {
+                            HapticFeedback.selectionClick();
+                            setState(() => _showNightTimes = val);
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setBool('show_night_times', val);
+                            UiSettings.notifyChanged();
                           },
                         ),
                         const SizedBox(height: 12),

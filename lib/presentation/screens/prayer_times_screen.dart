@@ -52,6 +52,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   final AlertModeService _alertModeService = AlertModeService();
   SharedPreferences? _prefs;
   bool _showSunrise = true;
+  bool _showNightTimes = true;
 
   // Prayer journal: today's marks + the day they belong to
   Map<String, bool> _prayerLog = {};
@@ -95,6 +96,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     if (p == null || !mounted) return;
     setState(() {
       _showSunrise = p.getBool('show_sunrise') ?? true;
+      _showNightTimes = p.getBool('show_night_times') ?? true;
       _journalEnabled = p.getBool('prayer_journal_enabled') ?? true;
     });
   }
@@ -508,6 +510,9 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                 : card,
           );
         }),
+
+        // Night prayer: middle of the night and its last third
+        if (_showNightTimes) _buildNightRow(context, now),
       ],
     );
   }
@@ -953,6 +958,92 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// Middle of the night and start of its last third (Maghrib → Fajr), in
+  /// the location's wall clock like the prayers. Last night's until Fajr.
+  Widget _buildNightRow(BuildContext context, DateTime now) {
+    final night = _provider.nightAt(now);
+    if (night == null) return const SizedBox.shrink();
+    String clock(DateTime utc) => formatPrayerClock(
+          context,
+          time: _provider.locationWallClock(utc),
+        );
+    Widget line(String label, String time) => Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: AppTheme.currentTextSecondary,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              time,
+              style: TextStyle(
+                color: AppTheme.currentTextSecondary,
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Semantics(
+        container: true,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: AppTheme.currentTextSecondary.withValues(alpha: 0.15),
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  Icons.nights_stay_outlined,
+                  color: AppTheme.currentAccent,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t(context, 'nightTimesTitle'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AppTheme.currentTextPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    line(t(context, 'nightMiddle'), clock(night.middle)),
+                    const SizedBox(height: 4),
+                    line(t(context, 'nightLastThird'), clock(night.lastThird)),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

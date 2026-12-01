@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:timezone/timezone.dart' as tz;
 import '../../data/services/prayer_times_api_service.dart';
+import '../../data/services/night_times.dart';
 import '../../data/services/prayer_schedule.dart';
 import '../../data/services/prayer_cache_builder.dart';
 import '../../data/services/prayer_times_cache_service.dart';
@@ -216,6 +217,22 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     final day = base ?? DateTime.now();
     _previousDayTimings = await _cacheService
         .loadTimingsForDate(DateTime(day.year, day.month, day.day - 1));
+  }
+
+  /// The night relevant at [now]: last night (yesterday's Maghrib → today's
+  /// Fajr) until today's Fajr, then tonight. Null without instants.
+  NightTimes? nightAt(DateTime now) {
+    final today = _response?.timings;
+    if (today == null) return null;
+    final fajrMs = today.fajrMs;
+    final prev = _previousDayTimings;
+    if (fajrMs != null &&
+        prev != null &&
+        now.millisecondsSinceEpoch < fajrMs) {
+      final lastNight = NightTimes.fromTimings(prev);
+      if (lastNight != null) return lastNight;
+    }
+    return NightTimes.fromTimings(today);
   }
 
   /// [instant] as wall-clock time at the prayer location (what the prayer
