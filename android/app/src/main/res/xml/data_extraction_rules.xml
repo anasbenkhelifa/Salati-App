@@ -7,9 +7,13 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="updates/" />
+        <exclude domain="device_sharedpref" path="adhan_live_prefs.xml" />
+        <exclude domain="device_sharedpref" path="FlutterSharedPreferences_directboot.xml" />
         <exclude domain="root" path="app_flutter/custom_adhans/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="updates/" />
+        <exclude domain="device_sharedpref" path="adhan_live_prefs.xml" />
+        <exclude domain="device_sharedpref" path="FlutterSharedPreferences_directboot.xml" />
     </device-transfer>
 </data-extraction-rules>

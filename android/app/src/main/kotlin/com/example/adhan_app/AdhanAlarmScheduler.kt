@@ -406,6 +406,7 @@ object AdhanAlarmScheduler {
         var scheduled = 0
         try {
             val next = nextOccurrences(context)
+            val armed = HashMap<String, Long>()
             for (i in 0..4) {
                 val occ = next[i]
                 if (occ == null) {
@@ -415,8 +416,10 @@ object AdhanAlarmScheduler {
                 }
                 val (day, epoch) = occ
                 scheduleAlarm(context, i, prayerNames[i], day.labels[i], epoch, occurrenceKey(i, day))
+                armed[occurrenceKey(i, day)] = epoch
                 scheduled++
             }
+            MissedAdhanTracker.onArmed(context, armed)
             // Legacy separate tomorrow-Fajr fallback is superseded by the
             // per-prayer next-occurrence model; make sure an old one can't fire.
             cancelTomorrowFajr(context)

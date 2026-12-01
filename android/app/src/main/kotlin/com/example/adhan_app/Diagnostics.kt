@@ -28,6 +28,7 @@ object Diagnostics {
     private val alertChannels = mapOf(
         AdhanForegroundService.CHANNEL_ID_PLAYING to "adhan",
         "prayer_time_alert" to "prayerTime",
+        "prayer_time_quiet" to "prayerTime",
         PreAdhanReceiver.CHANNEL_ID to "preAdhan",
         AdhanForegroundService.CHANNEL_ID to "live"
     )
@@ -68,6 +69,7 @@ object Diagnostics {
         out["lastFiredAt"] = if (lastFiredAt > 0) lastFiredAt else null
         val now = System.currentTimeMillis()
         out["lastPrayerAt"] = LiveNotification.lastPrayerEpoch(context, now)
+        out["lastMissedAt"] = MissedAdhanTracker.check(context, now)
         out["nextPrayerAt"] = AdhanAlarmScheduler.nextOccurrences(context, now)
             .filterNotNull().minOfOrNull { it.second }
 
@@ -77,19 +79,29 @@ object Diagnostics {
         return out
     }
 
-    /** Days from today to the last cached date (0 when nothing/only today). */
+    /** Days from today to the last cached date; -1 when nothing is cached. */
     fun cacheDaysLeft(context: Context): Int {
         val json = NativePrefs.flutter(context).getString("flutter.cached_prayer_times_by_date", null)
-            ?: return 0
+            ?: return -1
         return try {
-            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-            val last = JSONObject(json).keys().asSequence().maxOrNull() ?: return 0
-            val lastDate = fmt.parse(last) ?: return 0
-            val today = fmt.parse(fmt.format(Calendar.getInstance().time)) ?: return 0
-            ((lastDate.time - today.time) / (24 * 60 * 60 * 1000L)).toInt().coerceAtLeast(0)
+            val last = JSONObject(json).keys().asSequence().maxOrNull() ?: return -1
+            daysBetween(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time), last)
+                .coerceAtLeast(0)
         } catch (e: Exception) {
-            0
+            -1
         }
+    }
+
+    /** Calendar days from [from] to [to] ("yyyy-MM-dd"), immune to DST. */
+    fun daysBetween(from: String, to: String): Int {
+        fun utcDay(s: String): Long {
+            val (y, m, d) = s.split("-").map { it.toInt() }
+            val c = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+            c.clear()
+            c.set(y, m - 1, d)
+            return c.timeInMillis / (24 * 60 * 60 * 1000L)
+        }
+        return (utcDay(to) - utcDay(from)).toInt()
     }
 
     /** Known phone-maker "autostart / background / battery" screens. */

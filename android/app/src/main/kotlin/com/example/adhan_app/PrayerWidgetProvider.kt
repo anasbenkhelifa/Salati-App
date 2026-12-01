@@ -104,7 +104,7 @@ internal object WidgetRender {
 
     /** "Monday 1 December" in the app language, Western digits. */
     fun gregorian(lang: String): String {
-        val loc = Locale(lang)
+        val loc = Locale.forLanguageTag(lang)
         val now = Calendar.getInstance()
         val weekday = SimpleDateFormat("EEEE", loc).format(now.time)
         val month = SimpleDateFormat("MMMM", loc).format(now.time)

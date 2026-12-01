@@ -22,6 +22,7 @@ void main() {
       'backgroundRestricted': true,
       'lastFiredAt': now.subtract(const Duration(hours: 5)).millisecondsSinceEpoch,
       'lastPrayerAt': now.subtract(const Duration(hours: 1)).millisecondsSinceEpoch,
+      'lastMissedAt': now.subtract(const Duration(hours: 1)).millisecondsSinceEpoch,
       'cacheDaysLeft': 3,
       'oemSettingsAvailable': true,
     });
@@ -43,21 +44,33 @@ void main() {
     expect(ids(r), ['notifications']);
   });
 
-  test('missed adhan needs a fired history and a few minutes of grace', () {
-    final fresh = ReliabilityReport(
-      lastPrayerAt: now.subtract(const Duration(minutes: 1)),
-      lastFiredAt: now.subtract(const Duration(hours: 4)),
+  test('missed adhan comes only from the native tracker', () {
+    // A settings change/travel moves the last prayer past the last fired
+    // alarm: no longer a false "missed" (only lastMissedAt counts).
+    final moved = ReliabilityReport(
+      lastPrayerAt: now.subtract(const Duration(minutes: 30)),
+      lastFiredAt: now.subtract(const Duration(minutes: 50)),
     );
-    expect(fresh.missedLastAdhan(now), isFalse);
-    final neverFired = ReliabilityReport(
-      lastPrayerAt: now.subtract(const Duration(hours: 1)),
+    expect(moved.missedLastAdhan(now), isFalse);
+    final missed = ReliabilityReport(
+      lastMissedAt: now.subtract(const Duration(hours: 2)),
+      lastFiredAt: now.subtract(const Duration(hours: 8)),
     );
-    expect(neverFired.missedLastAdhan(now), isFalse);
-    final ok = ReliabilityReport(
-      lastPrayerAt: now.subtract(const Duration(hours: 1)),
+    expect(missed.missedLastAdhan(now), isTrue);
+    final recovered = ReliabilityReport(
+      lastMissedAt: now.subtract(const Duration(hours: 5)),
       lastFiredAt: now.subtract(const Duration(hours: 1)),
     );
-    expect(ok.missedLastAdhan(now), isFalse);
+    expect(recovered.missedLastAdhan(now), isFalse);
+    final old = ReliabilityReport(
+      lastMissedAt: now.subtract(const Duration(days: 2)),
+    );
+    expect(old.missedLastAdhan(now), isFalse);
+  });
+
+  test('no cache yet is not reported as a low cache', () {
+    expect(ids(ReliabilityReport.fromMap({'manufacturer': 'google'})), isEmpty);
+    expect(ids(const ReliabilityReport(cacheDaysLeft: 0)), ['cache']);
   });
 
   test('battery optimization is only a warning on aggressive OEMs', () {

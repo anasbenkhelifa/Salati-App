@@ -39,6 +39,12 @@ class ReliabilityReport {
   final DateTime? lastFiredAt;
   final DateTime? lastPrayerAt;
   final DateTime? nextPrayerAt;
+
+  /// Time of the newest prayer whose armed alarm never arrived (native
+  /// MissedAdhanTracker: phone was on, the alarm was really set for it).
+  final DateTime? lastMissedAt;
+
+  /// Days of pre-calculated times left; -1 = nothing cached yet.
   final int cacheDaysLeft;
   final bool oemSettingsAvailable;
 
@@ -54,6 +60,7 @@ class ReliabilityReport {
     this.lastFiredAt,
     this.lastPrayerAt,
     this.nextPrayerAt,
+    this.lastMissedAt,
     this.cacheDaysLeft = 180,
     this.oemSettingsAvailable = false,
   });
@@ -76,7 +83,8 @@ class ReliabilityReport {
         lastFiredAt: _time(m['lastFiredAt']),
         lastPrayerAt: _time(m['lastPrayerAt']),
         nextPrayerAt: _time(m['nextPrayerAt']),
-        cacheDaysLeft: (m['cacheDaysLeft'] as num?)?.toInt() ?? 0,
+        lastMissedAt: _time(m['lastMissedAt']),
+        cacheDaysLeft: (m['cacheDaysLeft'] as num?)?.toInt() ?? -1,
         oemSettingsAvailable: m['oemSettingsAvailable'] as bool? ?? false,
       );
 
@@ -90,14 +98,16 @@ class ReliabilityReport {
 
   bool get isAggressiveOem => aggressiveOems.contains(manufacturer);
 
-  /// The previous prayer's alarm didn't arrive (killed alarms, force stop,
-  /// OEM battery saver). Ignores the first minutes after the prayer and
-  /// installs where no alarm has fired yet.
+  /// An armed adhan alarm never arrived (killed alarms, force stop, OEM
+  /// battery saver) in the last 24 h, and none has arrived since. Settings
+  /// changes, travel, the phone being off and restored backups don't count:
+  /// the native side only flags occurrences it actually armed.
   bool missedLastAdhan(DateTime now) {
-    final last = lastPrayerAt;
-    if (last == null || lastFiredAt == null) return false;
-    if (now.difference(last) < const Duration(minutes: 3)) return false;
-    return lastFiredAt!.isBefore(last.subtract(const Duration(minutes: 2)));
+    final missed = lastMissedAt;
+    if (missed == null) return false;
+    if (now.difference(missed) > const Duration(hours: 24)) return false;
+    final fired = lastFiredAt;
+    return fired == null || fired.isBefore(missed);
   }
 
   /// Problems, most severe first. Empty = everything looks good.
@@ -177,7 +187,7 @@ class ReliabilityReport {
         fixTarget: 'oem',
       ));
     }
-    if (cacheDaysLeft < 14) {
+    if (cacheDaysLeft >= 0 && cacheDaysLeft < 14) {
       out.add(const ReliabilityIssue(
         id: 'cache',
         severity: ReliabilitySeverity.info,

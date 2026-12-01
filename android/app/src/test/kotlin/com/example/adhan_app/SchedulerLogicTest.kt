@@ -134,4 +134,33 @@ class SchedulerLogicTest {
         assertFalse(LiveNotification.isInWindow(now + 5 * hour, now - 31 * minute, now))
         assertFalse(LiveNotification.isInWindow(null, null, now))
     }
+
+    @Test
+    fun missedAdhanOnlyForArmedUndeliveredOccurrences() {
+        val now = 1_800_000_000_000L
+        val hour = 60 * minute
+        val armed = mapOf(
+            "Fajr_d" to now - 8 * hour,    // delivered
+            "Dhuhr_d" to now - 2 * hour,   // never delivered -> missed
+            "Asr_d" to now - 2 * minute,   // within grace (late inexact alarm)
+            "Maghrib_d" to now + hour      // still pending
+        )
+        val missed = MissedAdhanTracker.findMissed(armed, setOf("Fajr_d"), now, bootTime = 0L)
+        assertEquals(listOf("Dhuhr_d" to now - 2 * hour), missed)
+        // Phone switched on after Dhuhr: not the app's fault
+        assertTrue(MissedAdhanTracker.findMissed(armed, setOf("Fajr_d"), now, bootTime = now - hour).isEmpty())
+    }
+
+    @Test
+    fun cacheDaysCountCalendarDaysAcrossDst() {
+        val saved = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Europe/Paris"))
+            // Spans the March 2026 DST change (a 23-hour day)
+            assertEquals(10, Diagnostics.daysBetween("2026-03-25", "2026-04-04"))
+            assertEquals(180, Diagnostics.daysBetween("2026-01-01", "2026-06-30"))
+        } finally {
+            TimeZone.setDefault(saved)
+        }
+    }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../data/services/adhan_alarm_service.dart';
 import '../../data/services/hijri_date_service.dart';
 import '../../data/services/prayer_schedule.dart';
 import 'prayer_times_api_provider.dart';
@@ -93,6 +94,9 @@ class HijriDateProvider extends ChangeNotifier {
     await prefs.setBool(maghribRolloverKey, enabled);
     _maghribRollover = enabled;
     await refresh();
+    // Widget, live-notification title and the Direct Boot mirror read the
+    // pref natively: re-sync them now rather than at the next alarm.
+    await AdhanAlarmService.scheduleAllAlarms();
   }
 
   /// Load today's Hijri date. Cheap when already loaded for today; reloads
@@ -133,8 +137,28 @@ class HijriDateProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool _listeningToSchedule = false;
+
   void _ensureRollover() {
     _lifecycle ??= AppLifecycleListener(onResume: checkForNewDay);
+    // Today's Maghrib is only known once the prayer schedule for today is
+    // loaded, which can happen after this date was computed (resume after
+    // midnight): re-check whenever the schedule changes.
+    if (!_listeningToSchedule) {
+      _listeningToSchedule = true;
+      PrayerTimesApiProvider.instance.addListener(_onScheduleChanged);
+    }
+  }
+
+  DateTime? _scheduleMaghrib;
+
+  void _onScheduleChanged() {
+    if (!_maghribRollover) return;
+    final m = PrayerTimesApiProvider.instance.schedule
+        ?.times[PrayerSchedule.maghrib];
+    if (m == _scheduleMaghrib) return; // unrelated change
+    _scheduleMaghrib = m;
+    checkForNewDay();
   }
 
   /// Next moment the shown date can change: midnight, or today's Maghrib

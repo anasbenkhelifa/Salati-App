@@ -8,5 +8,9 @@
        selections pointing at a missing file fall back to the default adhan. -->
 <full-backup-content>
     <exclude domain="file" path="updates/" />
+    <!-- Per-device alarm state (last fired/armed adhan, Direct Boot mirror):
+         restoring it on a new phone would report false missed adhans. -->
+    <exclude domain="device_sharedpref" path="adhan_live_prefs.xml" />
+    <exclude domain="device_sharedpref" path="FlutterSharedPreferences_directboot.xml" />
     <exclude domain="root" path="app_flutter/custom_adhans/" />
 </full-backup-content>

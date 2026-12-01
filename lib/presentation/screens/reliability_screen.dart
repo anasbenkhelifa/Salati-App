@@ -348,11 +348,12 @@ class _ReliabilityScreenState extends State<ReliabilityScreen> {
               label: t(context, 'relLastAdhan'),
               value: _formatMoment(context, last),
             ),
-          _FactRow(
-            icon: Icons.event_available_rounded,
-            label: t(context, 'relOfflineDays'),
-            value: westernDigits('${report.cacheDaysLeft}'),
-          ),
+          if (report.cacheDaysLeft >= 0)
+            _FactRow(
+              icon: Icons.event_available_rounded,
+              label: t(context, 'relOfflineDays'),
+              value: westernDigits('${report.cacheDaysLeft}'),
+            ),
           if (maker.isNotEmpty)
             _FactRow(
               icon: Icons.smartphone_rounded,

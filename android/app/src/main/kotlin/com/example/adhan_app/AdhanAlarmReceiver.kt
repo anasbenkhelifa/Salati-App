@@ -66,6 +66,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 .putString(KEY_LAST_FIRED_OCCURRENCE, occurrenceKey)
                 .putLong(KEY_LAST_FIRED_AT, System.currentTimeMillis())
                 .apply()
+            MissedAdhanTracker.recordFired(context, occurrenceKey)
         }
 
         // Acquire a partial wake lock to ensure we complete our work

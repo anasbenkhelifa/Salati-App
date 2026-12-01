@@ -1,6 +1,7 @@
 import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'hijri_date_service.dart';
 import 'prayer_times_api_service.dart';
@@ -88,6 +89,7 @@ const int prayerCacheDaysAhead = 180;
 /// there is nothing to compute (no saved location) or it failed.
 Future<bool> refreshPrayerCacheFromSavedSettings({DateTime? now}) async {
   try {
+    final stampBefore = await _settingsStamp();
     final cache = PrayerTimesCacheService();
     final state = await cache.loadAppState();
     if (state == null) return false;
@@ -105,6 +107,12 @@ Future<bool> refreshPrayerCacheFromSavedSettings({DateTime? now}) async {
       highLatitudeRule: await cache.loadHighLatitudeRule(),
       adjustments: (await cache.loadAdjustments()).minutes,
     );
+    // The app may have been opened meanwhile (new city, method…) and already
+    // written a fresh cache: never overwrite it with the old settings.
+    if (await _settingsStamp() != stampBefore) {
+      debugPrint('[PrayerCacheBuilder] Settings changed during refresh - skipped');
+      return false;
+    }
     await cache.savePrayerTimesByDate(byDate);
 
     // Keep the single-day "today" entry current too
@@ -126,4 +134,17 @@ Future<bool> refreshPrayerCacheFromSavedSettings({DateTime? now}) async {
     debugPrint('[PrayerCacheBuilder] Background refresh failed: $e');
     return false;
   }
+}
+
+/// Everything the cache depends on, re-read from disk (the app runs in
+/// another engine, so the in-memory copy may be stale).
+Future<String> _settingsStamp() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  const keys = [
+    'cached_updated_at', 'cached_lat', 'cached_lng', 'cached_elevation',
+    'cached_method_id', 'cached_madhab_id', 'high_latitude_rule',
+    'prayer_adjustments', 'hijri_offset', 'elevation_correction_enabled',
+  ];
+  return keys.map((k) => '${prefs.get(k)}').join('|');
 }
