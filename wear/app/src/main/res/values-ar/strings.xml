@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Prayer names -->
+    <string name="fajr">الفجر</string>
+    <string name="sunrise">الشروق</string>
+    <string name="dhuhr">الظهر</string>
+    <string name="asr">العصر</string>
+    <string name="maghrib">المغرب</string>
+    <string name="isha">العشاء</string>
+
+    <!-- Today -->
+    <string name="in_time">بعد %1$s</string>
+    <string name="no_location_title">يلزم تحديد الموقع لحساب مواقيت الصلاة</string>
+    <string name="set_location">تحديد الموقع</string>
+    <string name="settings">الإعدادات</string>
+
+    <!-- Settings -->
+    <string name="location">الموقع</string>
+    <string name="location_not_set">غير محدد</string>
+    <string name="location_updating">جارٍ التحديث…</string>
+    <string name="location_no_fix">تعذّر تحديد الموقع، تم الإبقاء على آخر موقع</string>
+    <string name="location_permission_denied">تم رفض إذن الموقع</string>
+    <string name="location_note">يستخدم موقع الساعة، أو موقع هاتفك إذا لم تكن الساعة مزودة بنظام GPS. يُحتفظ بآخر موقع صالح عند تعذّر تحديد موقع جديد.</string>
+    <string name="calculation_method">طريقة الحساب</string>
+    <string name="asr_school">طريقة حساب العصر</string>
+    <string name="asr_standard">الجمهور (الشافعي والمالكي والحنبلي)</string>
+    <string name="asr_hanafi">الحنفي</string>
+    <string name="prayer_alerts">تنبيهات أوقات الصلاة</string>
+    <string name="prayer_alerts_hint">هاتفك ينبّه بالفعل وتصل إشعاراته إلى الساعة</string>
+    <string name="allow_exact_alarms">السماح بالمنبهات الدقيقة</string>
+    <string name="notifications_denied">تم رفض إذن الإشعارات</string>
+    <string name="time_format_note">نظام 12/24 ساعة يتبع إعدادات الساعة.</string>
+
+    <!-- Methods (same names as the phone app) -->
+    <string name="method_mwl">رابطة العالم الإسلامي</string>
+    <string name="method_isna">الجمعية الإسلامية لأمريكا الشمالية</string>
+    <string name="method_egypt">الهيئة العامة المصرية</string>
+    <string name="method_umm_al_qura">جامعة أم القرى</string>
+    <string name="method_karachi">جامعة كراتشي</string>
+    <string name="method_dubai">دبي</string>
+    <string name="method_qatar">قطر</string>
+    <string name="method_kuwait">الكويت</string>
+    <string name="method_singapore">سنغافورة</string>
+    <string name="method_tehran">طهران</string>
+    <string name="method_turkey">تركيا (ديانت)</string>
+    <string name="method_algeria">الجزائر (وزارة الشؤون الدينية)</string>
+    <string name="method_france">فرنسا (اتحاد مسلمي فرنسا، 12°)</string>
+    <string name="method_jakim">جاكيم (ماليزيا)</string>
+    <string name="method_tunisia">تونس (وزارة الشؤون الدينية)</string>
+    <string name="method_jordan">الأردن (وزارة الأوقاف)</string>
+    <string name="method_morocco">المغرب (وزارة الأوقاف والشؤون الإسلامية)</string>
+
+    <!-- Complication / tile / alerts -->
+    <string name="complication_label">الصلاة القادمة</string>
+    <string name="complication_no_location">افتح Salati على الساعة لتحديد الموقع</string>
+    <string name="next_prayer_at">%1$s عند %2$s</string>
+    <string name="tile_label">مواقيت الصلاة</string>
+    <string name="tile_description">مواقيت صلاة اليوم والصلاة القادمة</string>
+    <string name="tile_in">بعد %1$s</string>
+    <string name="tile_at">عند %1$s</string>
+    <string name="tile_no_location">اضغط لتحديد موقعك في Salati</string>
+    <string name="alerts_channel">مواقيت الصلاة</string>
+    <string name="alert_title">حان وقت صلاة %1$s</string>
+</resources>
