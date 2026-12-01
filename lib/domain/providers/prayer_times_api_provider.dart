@@ -1046,7 +1046,18 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
 
   /// Request permission and retry (for first-time setup)
   Future<void> requestPermission() async {
-    await Geolocator.requestPermission();
+    if (_setupInProgress) return;
+    // Show the loader while retrying: the error card used to stay on screen
+    // for the whole (up to 8 s) location attempt, so Retry looked dead.
+    // Every path of _firstTimeSetup sets a final state.
+    _state = PrayerDataState.loading;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      await Geolocator.requestPermission();
+    } catch (e) {
+      debugPrint('[PrayerTimesApiProvider] Permission request failed: $e');
+    }
     await _firstTimeSetup();
   }
 
