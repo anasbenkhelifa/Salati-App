@@ -41,7 +41,12 @@ class AdhanForegroundService : Service() {
     
     companion object {
         const val TAG = "AdhanForegroundService"
-        const val CHANNEL_ID = "adhan_live_channel"
+        // v2: importance DEFAULT (was LOW, which put the countdown in the
+        // "Silent" section at the bottom of the shade). A channel's
+        // importance can't be raised in place, hence a new id; the old one
+        // is deleted when this one is created.
+        const val CHANNEL_ID = "adhan_live_channel_v2"
+        private const val OLD_CHANNEL_ID = "adhan_live_channel"
         const val CHANNEL_ID_PLAYING = "adhan_playing_channel"
         const val NOTIFICATION_ID = 1001
         const val NOTIFICATION_ID_PLAYING = 1002
@@ -411,12 +416,21 @@ class AdhanForegroundService : Service() {
     
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val lang = prefs.getString("flutter.app_language", "ar") ?: "ar"
+            val (name, desc) = when (lang) {
+                "ar" -> "العد التنازلي للصلاة" to "الصلاة القادمة والوقت المتبقي، دائمًا في أعلى الإشعارات"
+                "fr" -> "Compte à rebours de la prière" to "Prochaine prière et temps restant, toujours en haut des notifications"
+                else -> "Prayer countdown" to "Next prayer and time left, always at the top of your notifications"
+            }
+            // DEFAULT: ranked with the alerting notifications at the top of
+            // the shade. It never sounds or vibrates: no sound on the
+            // channel, and every post is onlyAlertOnce.
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Prayer Times Live",
-                NotificationManager.IMPORTANCE_LOW
+                name,
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Live prayer time notifications"
+                description = desc
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
@@ -426,6 +440,7 @@ class AdhanForegroundService : Service() {
             
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(channel)
+            manager.deleteNotificationChannel(OLD_CHANNEL_ID)
             Log.d(TAG, "Notification channel created")
         }
     }
@@ -1403,11 +1418,14 @@ class AdhanForegroundService : Service() {
             .setSmallIcon(R.drawable.ic_stat_adhan)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setSilent(true)
+            // NOT setSilent(): that files it in the "silent" section, which
+            // ranks it below other notifications and hides its status-bar
+            // icon. It stays quiet anyway (no sound/vibration on the channel,
+            // onlyAlertOnce).
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(openAppPendingIntent)
             .setDeleteIntent(dismissPendingIntent)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)

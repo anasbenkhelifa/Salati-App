@@ -472,49 +472,55 @@ class _HomeScreenState extends State<HomeScreen>
         const SizedBox(height: 2),
         // Name and countdown on ONE baseline (they used to be centred
         // against each other, so the digits sat lower than the name)
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            Flexible(
-              child: Text(
-                prayerStatus.prayerName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: AppTheme.currentTextPrimary,
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
-                  height: 1.2,
+        // The prayer name is never cut: it keeps its natural width (up to
+        // 60% of the row, then it may ellipsize at extreme text sizes) and
+        // the countdown scales down into whatever is left. (Two flex
+        // children plus a Spacer gave the name a fifth of the row: "الف…")
+        LayoutBuilder(
+          builder: (context, constraints) => Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * 0.6,
+                ),
+                child: Text(
+                  prayerStatus.prayerName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppTheme.currentTextPrimary,
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                    height: 1.2,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 12),
-            const Spacer(),
-            // One run in one font, so the sign sits on the digits'
-            // baseline; LTR so "-01:23" isn't reordered in Arabic.
-            // FittedBox: shrinks instead of overflowing at large fonts.
-            Flexible(
-              flex: 3,
-              child: Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
+              const SizedBox(width: 16),
+              // One run in one font, so the sign sits on the digits'
+              // baseline; LTR so "-01:23" isn't reordered in Arabic.
+              Expanded(
+                child: Align(
                   alignment: AlignmentDirectional.centerEnd,
-                  child: Text(
-                    '${prayerStatus.countdownSign}${prayerStatus.countdownTime}',
-                    textDirection: TextDirection.ltr,
-                    maxLines: 1,
-                    style: AppTheme.displayDigits(
-                      fontSize: 34,
-                      color: prayerStatus.color,
-                      letterSpacing: 1,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Text(
+                      '${prayerStatus.countdownSign}${prayerStatus.countdownTime}',
+                      textDirection: TextDirection.ltr,
+                      maxLines: 1,
+                      style: AppTheme.displayDigits(
+                        fontSize: 34,
+                        color: prayerStatus.color,
+                        letterSpacing: 1,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         Text(
           prayerStatus.prayerTime,

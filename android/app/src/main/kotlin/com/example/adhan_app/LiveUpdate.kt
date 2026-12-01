@@ -27,10 +27,6 @@ object LiveUpdate {
 
     /** Platform extras (Android 16 Notification.EXTRA_REQUEST_PROMOTED_ONGOING). */
     private const val EXTRA_REQUEST_PROMOTED = "android.requestPromotedOngoing"
-    /** Undocumented Samsung One UI 8.5+ extra that admits promoted
-     *  notifications of non-partner apps to the Now Bar (best effort,
-     *  ignored elsewhere). */
-    private const val EXTRA_SAMSUNG_NOW_BAR = "android.ongoingActivityNoti.automation"
 
     fun isSupported(): Boolean = Build.VERSION.SDK_INT >= 36
 
@@ -70,7 +66,9 @@ object LiveUpdate {
     fun promote(context: Context, builder: NotificationCompat.Builder, target: Long, lang: String) {
         builder.addExtras(android.os.Bundle().apply {
             putBoolean(EXTRA_REQUEST_PROMOTED, true)
-            putBoolean(EXTRA_SAMSUNG_NOW_BAR, true)
+            // No Samsung "ongoingActivityNoti.automation" extra: it handed the
+            // countdown to Samsung's AI-generated Now Bar card, which showed
+            // the Gemini Intelligence icon and name next to Salati's.
         })
         // Live Updates must not be colorized
         builder.setColorized(false)

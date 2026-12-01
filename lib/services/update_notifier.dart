@@ -84,7 +84,7 @@ class UpdateNotifier {
   }
 
   Future<void> _show(String version, String languageCode) async {
-    final v = westernDigits(version);
+    final v = westernDigits(version.split('+').first);
     final title =
         tLang(languageCode, 'updateNotifTitle').replaceAll('{version}', v);
     final body = tLang(languageCode, 'updateNotifBody');
@@ -96,7 +96,7 @@ class UpdateNotifier {
       importance: Importance.high,
       priority: Priority.high,
       autoCancel: true,
-      icon: '@mipmap/ic_launcher',
+      icon: 'ic_stat_adhan', // monochrome status-bar icon (the launcher icon shows as a blob)
     );
 
     await _plugin.show(
