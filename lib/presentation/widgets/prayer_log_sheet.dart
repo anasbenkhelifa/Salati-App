@@ -9,6 +9,8 @@ import '../../core/localization/app_locale_provider.dart';
 import '../../data/services/prayer_log_service.dart';
 import 'app_sheet.dart';
 import 'crescent_loader.dart';
+import 'qada_sheet.dart';
+import '../../data/services/devotion_counters.dart';
 
 /// Gentle weekly prayer journal: seven day-columns of soft dots, a quiet
 /// count, month/year totals, and — only when earned — a streak line.
@@ -35,6 +37,7 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
   int _monthCount = 0;
   int _yearCount = 0;
   Set<String> _futureToday = {};
+  int _qadaTotal = 0;
 
   @override
   void initState() {
@@ -53,8 +56,10 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
     final yearCount = await PrayerLogService.instance
         .countPrayedSince(DateTime(now.year, 1, 1));
     final futureToday = await PrayerLogService.instance.futurePrayersToday();
+    final qada = await QadaCounts.load();
     if (mounted) {
       setState(() {
+        _qadaTotal = qada.total;
         _week = week;
         _streak = streak;
         _monthCount = monthCount;
@@ -232,6 +237,8 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
                       ],
 
                       const SizedBox(height: 16),
+                      _qadaEntry(context),
+                      const SizedBox(height: 16),
                       // إن الصلاة كانت على المؤمنين كتاباً موقوتاً
                       Padding(
                         padding: const EdgeInsets.fromLTRB(24, 0, 24, 22),
@@ -250,6 +257,73 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// Opens the make-up (qada) prayers counter.
+  Widget _qadaEntry(BuildContext context) {
+    final glow = AppTheme.currentActiveGlow;
+    final subtitle = _qadaTotal == 0
+        ? t(context, 'qadaEmpty')
+        : westernDigits(tf(context, 'qadaLeft', {'n': _qadaTotal}));
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () async {
+            await QadaSheet.show(context);
+            final qada = await QadaCounts.load();
+            if (mounted) setState(() => _qadaTotal = qada.total);
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: glow.withValues(alpha: 0.3)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.history_edu_rounded, color: glow, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        t(context, 'qadaTitle'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppTheme.currentTextPrimary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppTheme.currentTextSecondary,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Directionality.of(context) == TextDirection.rtl
+                      ? Icons.chevron_left_rounded
+                      : Icons.chevron_right_rounded,
+                  color: AppTheme.currentTextMuted,
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

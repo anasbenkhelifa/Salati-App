@@ -20,6 +20,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:adhan_app/core/tour/app_tour_service.dart';
 import 'package:adhan_app/data/services/reliability_service.dart';
 import 'package:adhan_app/presentation/screens/reliability_screen.dart';
+import 'package:adhan_app/presentation/widgets/qada_sheet.dart';
+import 'package:adhan_app/presentation/widgets/tasbih_sheet.dart';
 import 'package:adhan_app/presentation/widgets/calculation_options_sheets.dart';
 import 'package:adhan_app/presentation/widgets/reliability_banner.dart';
 
@@ -409,6 +411,31 @@ void main() {
       await settle(tester);
       expect(find.byType(BottomSheet), findsOneWidget);
       // Scroll the sheet's list to its end
+      await tester.drag(
+        find
+            .descendant(
+              of: find.byType(BottomSheet),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+        const Offset(0, -2000),
+      );
+      await settle(tester);
+      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      await settle(tester);
+    }
+  });
+
+  matrix('Qada and tasbih sheets', (tester, lang, size, scale) async {
+    for (final open in <void Function(BuildContext)>[
+      QadaSheet.show,
+      TasbihSheet.show,
+    ]) {
+      await pumpUi(tester, opener(open),
+          lang: lang, size: size, textScale: scale);
+      await tester.tap(find.text('open'));
+      await settle(tester);
+      expect(find.byType(BottomSheet), findsOneWidget);
       await tester.drag(
         find
             .descendant(

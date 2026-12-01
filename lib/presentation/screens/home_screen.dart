@@ -15,6 +15,8 @@ import '../widgets/location_picker_sheet.dart';
 import '../widgets/pressable_scale.dart';
 import '../widgets/hijri_calendar_sheet.dart';
 import '../widgets/second_clock.dart';
+import '../widgets/tap_target.dart';
+import '../widgets/tasbih_sheet.dart';
 import '../../data/services/bilingual_location_service.dart';
 import '../../data/services/prayer_schedule.dart';
 import 'package:provider/provider.dart';
@@ -93,13 +95,32 @@ class _HomeScreenState extends State<HomeScreen>
           child: Column(
             children: [
               const SizedBox(height: 16),
-              // Title
-              Text(
-                t(context, 'home'),
-                style: TextStyle(
-                  color: AppTheme.currentTextPrimary,
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
+              // Title + tasbih counter
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 52),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          t(context, 'home'),
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: AppTheme.currentTextPrimary,
+                            fontSize: 28,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                    PositionedDirectional(
+                      end: 0,
+                      child: _buildTasbihButton(context),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 12),
@@ -112,6 +133,37 @@ class _HomeScreenState extends State<HomeScreen>
               ),
               const SizedBox(height: 8),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Round tasbih icon (40dp visual, 48dp touch target), same style as the
+  /// journal button on Prayer Times.
+  Widget _buildTasbihButton(BuildContext context) {
+    final label = t(context, 'tasbih');
+    final glow = AppTheme.currentActiveGlow;
+    return TapTarget(
+      child: Semantics(
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        child: Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: PressableScale(
+            onTap: () => TasbihSheet.show(context),
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: glow.withValues(alpha: 0.10),
+                shape: BoxShape.circle,
+                border: Border.all(color: glow.withValues(alpha: 0.35)),
+              ),
+              child: Icon(Icons.touch_app_outlined, size: 20, color: glow),
+            ),
           ),
         ),
       ),
