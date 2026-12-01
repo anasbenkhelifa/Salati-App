@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Long-press launcher shortcuts. targetPackage is the applicationId. -->
+<!-- Long-press launcher shortcuts. targetPackage is the applicationId.
+     They go through ShortcutActivity so a running app is brought forward
+     instead of being restarted. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:shortcutId="qibla"
@@ -9,7 +11,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="app.salati.prayer"
-            android:targetClass="com.example.adhan_app.MainActivity">
+            android:targetClass="com.example.adhan_app.ShortcutActivity">
             <extra android:name="salati_page" android:value="qibla" />
         </intent>
     </shortcut>
@@ -21,7 +23,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="app.salati.prayer"
-            android:targetClass="com.example.adhan_app.MainActivity">
+            android:targetClass="com.example.adhan_app.ShortcutActivity">
             <extra android:name="salati_page" android:value="times" />
         </intent>
     </shortcut>
@@ -33,7 +35,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="app.salati.prayer"
-            android:targetClass="com.example.adhan_app.MainActivity">
+            android:targetClass="com.example.adhan_app.ShortcutActivity">
             <extra android:name="salati_page" android:value="reliability" />
         </intent>
     </shortcut>

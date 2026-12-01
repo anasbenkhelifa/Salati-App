@@ -3,6 +3,7 @@ package com.example.adhan_app
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -14,6 +15,7 @@ class MainActivity : FlutterActivity() {
         const val ALARM_CHANNEL = "com.example.adhan_app/alarm"
         const val UPDATER_CHANNEL = "com.example.adhan_app/updater"
         const val NAVIGATION_CHANNEL = "com.example.adhan_app/navigation"
+        const val EXTRA_PAGE = "salati_page"
         const val PREFS_NAME = "adhan_live_prefs"
         const val KEY_ENABLED = "live_notification_enabled"
     }
@@ -27,13 +29,28 @@ class MainActivity : FlutterActivity() {
 
     private var navigationChannel: MethodChannel? = null
 
-    /** Page requested by a launcher shortcut / widget (consumed once). */
-    private fun pageFrom(intent: Intent?): String? = intent?.getStringExtra("salati_page")
+    /** Page requested by a launcher shortcut, until Dart has read it. */
+    private var pendingPage: String? = null
+    private var initialPageRead = false
+
+    private fun pageFrom(intent: Intent?): String? = intent?.getStringExtra(EXTRA_PAGE)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // A restored activity (process death) or one relaunched from Recents
+        // gets the task's ORIGINAL intent back: don't replay its shortcut.
+        val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromHistory) pendingPage = pageFrom(intent)
+        super.onCreate(savedInstanceState)
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // App already running: navigate right away
-        pageFrom(intent)?.let { navigationChannel?.invokeMethod("openPage", it) }
+        val page = pageFrom(intent) ?: return
+        if (initialPageRead) {
+            navigationChannel?.invokeMethod("openPage", page) // app already running
+        } else {
+            pendingPage = page
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -44,9 +61,9 @@ class MainActivity : FlutterActivity() {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "initialPage" -> {
-                        val page = pageFrom(intent)
-                        intent?.removeExtra("salati_page")
-                        result.success(page)
+                        initialPageRead = true
+                        result.success(pendingPage)
+                        pendingPage = null
                     }
                     else -> result.notImplemented()
                 }

@@ -35,6 +35,19 @@ object LiveUpdate {
     fun isSupported(): Boolean = Build.VERSION.SDK_INT >= 36
 
     /**
+     * When the promotion for the prayer at [nextPrayerAt] should start, or
+     * null when Live Updates are off/unsupported. Used to arm a wake-up so
+     * the promotion begins on time even in Doze.
+     */
+    fun startTime(context: Context, nextPrayerAt: Long): Long? {
+        if (!isSupported()) return null
+        val prefs = NativePrefs.flutter(context)
+        if (!prefs.getBoolean(PREF_ENABLED, false)) return null
+        val minutes = try { prefs.getLong(PREF_MINUTES, 20L) } catch (_: Exception) { 20L }
+        return nextPrayerAt - minutes.coerceIn(5L, 60L) * 60_000L
+    }
+
+    /**
      * Whether the countdown to [nextPrayerAt] should be promoted right now.
      * Never during the grace window (counting up) — only before a prayer.
      */

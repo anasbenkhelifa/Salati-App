@@ -14,6 +14,8 @@ class NotificationDismissReceiver : BroadcastReceiver() {
     
     companion object {
         const val TAG = "NotificationDismissReceiver"
+        /** Whether the dismissed notification was a promoted Live Update. */
+        const val EXTRA_PROMOTED = "promoted"
     }
     
     override fun onReceive(context: Context, intent: Intent?) {
@@ -26,8 +28,10 @@ class NotificationDismissReceiver : BroadcastReceiver() {
         }
         // Live Update guidance: a dismissed promotion must not come back for
         // that prayer — re-post the plain countdown instead.
-        AdhanAlarmScheduler.nextOccurrences(context).filterNotNull().minOfOrNull { it.second }
-            ?.let { LiveUpdate.markDismissed(context, it) }
+        if (intent?.getBooleanExtra(EXTRA_PROMOTED, false) == true) {
+            AdhanAlarmScheduler.nextOccurrences(context).filterNotNull().minOfOrNull { it.second }
+                ?.let { LiveUpdate.markDismissed(context, it) }
+        }
         Log.d(TAG, "Notification dismissed - re-posting live countdown")
         try {
             Compat.startForegroundService(context, Intent(context, AdhanForegroundService::class.java))

@@ -93,6 +93,7 @@ internal object WidgetRender {
 
     fun prayerName(index: Int, lang: String) = if (lang == "ar") namesAr[index] else keys[index]
     fun emoji(index: Int) = emojis[index]
+    fun tomorrowWord(lang: String) = when (lang) { "ar" -> "غداً"; "fr" -> "Demain"; else -> "Tomorrow" }
     fun sunriseName(lang: String) = when (lang) { "ar" -> "الشروق"; "fr" -> "Lever"; else -> "Sunrise" }
 
     fun nextLabel(lang: String, projected: Boolean) = when {
@@ -145,9 +146,8 @@ internal object WidgetRender {
     }
 
     /** "Monday 1 December" in the app language, Western digits. */
-    fun gregorian(lang: String): String {
+    fun gregorian(lang: String, now: Calendar = Calendar.getInstance()): String {
         val loc = Locale.forLanguageTag(lang)
-        val now = Calendar.getInstance()
         val weekday = SimpleDateFormat("EEEE", loc).format(now.time)
         val month = SimpleDateFormat("MMMM", loc).format(now.time)
         return "$weekday ${now.get(Calendar.DAY_OF_MONTH)} $month"
@@ -157,13 +157,43 @@ internal object WidgetRender {
         val mgr = AppWidgetManager.getInstance(context)
         val ids = mgr.getAppWidgetIds(ComponentName(context, provider))
         if (ids.isEmpty()) return
-        val m = WidgetModel.compute(context)
-        val views = when (provider) {
-            PrayerWidgetSmallProvider::class.java -> small(context, m)
-            PrayerWidgetLargeProvider::class.java -> large(context, m)
-            else -> medium(context, m)
+        render(context, mgr, ids, provider)
+    }
+
+    /** Draw [ids] of [provider]; never throws (falls back to a plain view). */
+    fun render(context: Context, mgr: AppWidgetManager, ids: IntArray, provider: Class<out AppWidgetProvider>) {
+        try {
+            val m = WidgetModel.compute(context)
+            when (provider) {
+                // Sized per widget: one row high gets the compact layout
+                PrayerWidgetSmallProvider::class.java -> for (id in ids) {
+                    mgr.updateAppWidget(id, small(context, m, isCompact(mgr, id)))
+                }
+                PrayerWidgetLargeProvider::class.java -> mgr.updateAppWidget(ids, large(context, m))
+                else -> mgr.updateAppWidget(ids, medium(context, m))
+            }
+        } catch (e: Exception) {
+            Log.e(PrayerWidgetProvider.TAG, "Widget render failed (${provider.simpleName}): ${e.message}", e)
+            try {
+                val layout = when (provider) {
+                    PrayerWidgetSmallProvider::class.java -> R.layout.prayer_widget_small
+                    PrayerWidgetLargeProvider::class.java -> R.layout.prayer_widget_large
+                    else -> R.layout.prayer_widget
+                }
+                val lang = NativePrefs.flutter(context).getString("flutter.app_language", "ar") ?: "ar"
+                val v = RemoteViews(context.packageName, layout)
+                v.setTextViewText(R.id.next_prayer_label, emptyText(lang, hasCache = false))
+                v.setOnClickPendingIntent(R.id.widget_root, Compat.openAppPendingIntent(context, 0))
+                mgr.updateAppWidget(ids, v)
+            } catch (_: Exception) {
+            }
         }
-        mgr.updateAppWidget(ids, views)
+    }
+
+    /** One row high (launchers report the smallest height in any orientation). */
+    private fun isCompact(mgr: AppWidgetManager, id: Int): Boolean {
+        val h = mgr.getAppWidgetOptions(id)?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+        return h in 1 until 100
     }
 
     /** 4x2: next prayer hero + the five prayers (the original widget). */
@@ -200,14 +230,19 @@ internal object WidgetRender {
         return v
     }
 
-    /** 2x1 / 2x2: next prayer, its time and the countdown. */
-    fun small(context: Context, m: WidgetModel): RemoteViews {
+    /** 2x2: next prayer, its time and the countdown; 2x1 ([compact]): name + time. */
+    fun small(context: Context, m: WidgetModel, compact: Boolean = false): RemoteViews {
         val v = RemoteViews(context.packageName, R.layout.prayer_widget_small)
         common(context, v, m)
         colorStatic(
             v, m, R.id.next_prayer_label to Role.ACCENT_SOFT,
             R.id.prayer_name to Role.PRIMARY, R.id.prayer_time to Role.ACCENT
         )
+        if (compact) {
+            // A single row can't fit 4 lines: keep the essentials
+            v.setViewVisibility(R.id.next_prayer_label, View.GONE)
+            v.setViewVisibility(R.id.countdown_chrono, View.GONE)
+        }
         val day = m.day
         v.setTextViewText(R.id.next_prayer_label, nextLabel(m.lang, day?.isProjected == true))
         if (day == null) {
@@ -229,8 +264,18 @@ internal object WidgetRender {
             R.id.next_prayer_label to Role.ACCENT_SOFT
         )
         v.setTextViewText(R.id.hijri_date, hijri(context, m.isArabic))
-        v.setTextViewText(R.id.gregorian_date, gregorian(m.lang))
         val day = m.day
+        // After Isha the rows are tomorrow's: say so instead of showing them
+        // under today's date
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
+        if (day != null && day.dateKey > today) {
+            val cal = Calendar.getInstance().apply {
+                time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(day.dateKey) ?: time
+            }
+            v.setTextViewText(R.id.gregorian_date, "${tomorrowWord(m.lang)} · ${gregorian(m.lang, cal)}")
+        } else {
+            v.setTextViewText(R.id.gregorian_date, gregorian(m.lang))
+        }
         v.setTextViewText(
             R.id.next_prayer_label,
             if (day == null) emptyText(m.lang, m.hasCache)
@@ -281,20 +326,30 @@ class PrayerWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        appWidgetManager.updateAppWidget(appWidgetIds, WidgetRender.medium(context, WidgetModel.compute(context)))
+        WidgetRender.render(context, appWidgetManager, appWidgetIds, PrayerWidgetProvider::class.java)
     }
 }
 
 /** 2x1 / 2x2 "next prayer" widget. */
 class PrayerWidgetSmallProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        appWidgetManager.updateAppWidget(appWidgetIds, WidgetRender.small(context, WidgetModel.compute(context)))
+        WidgetRender.render(context, appWidgetManager, appWidgetIds, PrayerWidgetSmallProvider::class.java)
+    }
+
+    /** Resized: switch between the compact (1 row) and full layout. */
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: android.os.Bundle?
+    ) {
+        WidgetRender.render(context, appWidgetManager, intArrayOf(appWidgetId), PrayerWidgetSmallProvider::class.java)
     }
 }
 
 /** 4x3 / 4x4 "today" widget. */
 class PrayerWidgetLargeProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        appWidgetManager.updateAppWidget(appWidgetIds, WidgetRender.large(context, WidgetModel.compute(context)))
+        WidgetRender.render(context, appWidgetManager, appWidgetIds, PrayerWidgetLargeProvider::class.java)
     }
 }

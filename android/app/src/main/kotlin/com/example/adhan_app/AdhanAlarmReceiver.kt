@@ -163,6 +163,19 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
             }
             Log.d(TAG, "Alert mode for $prayerKey: $alertMode (raw: $alertModeInt from key: $alertModeKey)")
             
+            // Muted from the Quick Settings tile: this one occurrence only
+            // (checked first: a muted adhan stays quiet even when late)
+            if (NextAdhanTileService.isMuted(context, occurrenceKey)) {
+                Log.d(TAG, "Adhan for $occurrenceKey muted from the tile")
+                NativePrefs.native(context).edit().remove("muted_next_occurrence").apply()
+                if (alertMode != "silent") {
+                    PrayerTimeNotifier.post(context, prayerId, prayerTime, headsUp = false)
+                }
+                NextAdhanTileService.requestUpdate(context)
+                return
+            }
+            NextAdhanTileService.requestUpdate(context)
+
             // An alarm delivered long after its time (device asleep under an
             // aggressive OEM battery saver, or the clock jumped forward) must
             // not blast a full adhan at the wrong time: notify quietly instead.
@@ -174,18 +187,6 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 }
                 return
             }
-
-            // Muted from the Quick Settings tile: this one occurrence only
-            if (NextAdhanTileService.isMuted(context, occurrenceKey)) {
-                Log.d(TAG, "Adhan for $occurrenceKey muted from the tile")
-                NativePrefs.native(context).edit().remove("muted_next_occurrence").apply()
-                if (alertMode != "silent") {
-                    PrayerTimeNotifier.post(context, prayerId, prayerTime, headsUp = false)
-                }
-                NextAdhanTileService.requestUpdate(context)
-                return
-            }
-            NextAdhanTileService.requestUpdate(context)
 
             // Handle based on alert mode
             when (alertMode) {

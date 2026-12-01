@@ -1097,7 +1097,8 @@ class AdhanForegroundService : Service() {
         val status = computePrayerStatus(now, lang, occurrences)
         // Body: prayer name + time (the countdown is the chronometer)
         var body = "${status.prayerName} ${status.prayerTime}"
-        if (NextAdhanTileService.isNextMuted(this)) {
+        // During the grace window the body names the PREVIOUS prayer
+        if (!status.isGrace && NextAdhanTileService.isNextMuted(this)) {
             body += when (lang) {
                 "ar" -> " • الأذان مكتوم"
                 "fr" -> " • adhan coupé"
@@ -1225,6 +1226,7 @@ class AdhanForegroundService : Service() {
 
         val dismissIntent = Intent(this, NotificationDismissReceiver::class.java).apply {
             action = "com.example.adhan_app.NOTIFICATION_DISMISSED"
+            putExtra(NotificationDismissReceiver.EXTRA_PROMOTED, content.promoted)
         }
         val dismissPendingIntent = PendingIntent.getBroadcast(
             this,

@@ -27,7 +27,6 @@ import '../widgets/calculation_options_sheets.dart';
 import '../widgets/reliability_banner.dart';
 import 'dart:io' show Platform;
 import 'package:device_info_plus/device_info_plus.dart';
-import '../../data/services/foreground_service_bridge.dart';
 import 'reliability_screen.dart';
 
 /// Controls screen with full-screen notification, compass haptics, and theme settings
@@ -300,8 +299,9 @@ class _ControlsScreenState extends State<ControlsScreen> {
                               final prefs =
                                   await SharedPreferences.getInstance();
                               await prefs.setBool('live_update_enabled', val);
-                              await ForegroundServiceBridge
-                                  .refreshNotification();
+                              // Re-arms the Live Update wake-up and re-posts
+                              // the countdown with/without the promotion
+                              await AdhanAlarmService.scheduleAllAlarms();
                             },
                           ),
                           const SizedBox(height: 12),

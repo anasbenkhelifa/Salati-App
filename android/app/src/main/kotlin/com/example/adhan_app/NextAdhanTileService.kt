@@ -23,12 +23,22 @@ class NextAdhanTileService : TileService() {
         private val namesAr = arrayOf("الفجر", "الظهر", "العصر", "المغرب", "العشاء")
         private val namesEn = arrayOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
 
-        /** Occurrence key of the next adhan, and its prayer index/label. */
+        private val prayerKeys = arrayOf("fajr", "dhuhr", "asr", "maghrib", "isha")
+
+        /** Alert mode 2 = silent: there is no adhan to mute. */
+        private fun isSilent(context: Context, index: Int): Boolean = try {
+            NativePrefs.flutter(context).getLong("flutter.prayer_alert_mode_${prayerKeys[index]}", 0L) == 2L
+        } catch (_: Exception) {
+            false
+        }
+
+        /** Occurrence key of the next audible adhan, and its prayer index/label. */
         private fun next(context: Context): Triple<String, Int, String>? {
             val occ = AdhanAlarmScheduler.nextOccurrences(context)
             var best = -1
             for (i in occ.indices) {
                 val o = occ[i] ?: continue
+                if (isSilent(context, i)) continue
                 if (best < 0 || o.second < occ[best]!!.second) best = i
             }
             if (best < 0) return null

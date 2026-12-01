@@ -76,8 +76,8 @@ object LiveNotification {
     }
 
     /**
-     * In dynamic mode, arm an alarm for when the next display window opens
-     * (next prayer − [WINDOW_BEFORE_MIN]); cancel it in other modes.
+     * Arm the next countdown wake-up: the dynamic window opening (next prayer
+     * − [WINDOW_BEFORE_MIN]) and/or the Android 16 Live Update start.
      */
     fun scheduleWindowAlarm(context: Context) {
         val pi = PendingIntent.getBroadcast(
@@ -86,26 +86,29 @@ object LiveNotification {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val am = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-        if (mode(context) != MODE_DYNAMIC) {
-            am.cancel(pi)
-            return
-        }
+        val mode = mode(context)
         val now = System.currentTimeMillis()
-        val next = AdhanAlarmScheduler.nextOccurrences(context, now)
-            .filterNotNull().minOfOrNull { it.second }
+        val next = if (mode == MODE_OFF) null
+            else AdhanAlarmScheduler.nextOccurrences(context, now).filterNotNull().minOfOrNull { it.second }
         if (next == null) {
             am.cancel(pi)
             return
         }
-        val openAt = next - WINDOW_BEFORE_MIN * 60_000L
-        if (openAt <= now) {
+        // Wake-ups: the dynamic window opening, and the Live Update starting
+        // (Android 16+), whichever comes first and is still ahead. Each fired
+        // alarm re-runs scheduleUpcoming, which re-arms the next one.
+        val openAt = listOfNotNull(
+            if (mode == MODE_DYNAMIC) next - WINDOW_BEFORE_MIN * 60_000L else null,
+            LiveUpdate.startTime(context, next)
+        ).filter { it > now }.minOrNull()
+        if (openAt == null) {
             // Already inside the window; the next one is armed when this
             // window closes (the service re-runs this on hide).
             am.cancel(pi)
             return
         }
         AdhanAlarmScheduler.setAlarmSafely(context, openAt, pi)
-        Log.d(TAG, "Dynamic window opens at ${java.util.Date(openAt)}")
+        Log.d(TAG, "Countdown wake-up at ${java.util.Date(openAt)}")
     }
 
     /**
@@ -131,5 +134,7 @@ object LiveNotification {
 class LiveWindowReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         LiveNotification.ensureShown(context)
+        // Two wake-ups can be pending (window + Live Update): arm the next
+        LiveNotification.scheduleWindowAlarm(context)
     }
 }
