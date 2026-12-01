@@ -89,6 +89,7 @@ object NativePrefs {
                 wanted += "flutter.pre_adhan_minutes_$it"
             }
             wanted += "flutter.hijri_offset"
+            wanted += "flutter.hijri_maghrib_rollover"
 
             val editor = dst.edit().clear()
             for ((key, value) in src.all) {

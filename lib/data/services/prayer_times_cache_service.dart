@@ -355,6 +355,35 @@ class PrayerTimesCacheService {
     return all?[DateFormat('yyyy-MM-dd', 'en_US').format(date)];
   }
 
+  static const _keyHighLatRule = 'high_latitude_rule';
+  static const _keyAdjustments = 'prayer_adjustments';
+
+  Future<HighLatitudeRuleSetting> loadHighLatitudeRule() async {
+    final prefs = await _preferences;
+    return HighLatitudeRuleSetting.fromId(prefs.getInt(_keyHighLatRule));
+  }
+
+  Future<void> saveHighLatitudeRule(HighLatitudeRuleSetting rule) async {
+    final prefs = await _preferences;
+    await prefs.setInt(_keyHighLatRule, rule.id);
+  }
+
+  Future<PrayerTimeAdjustments> loadAdjustments() async {
+    final prefs = await _preferences;
+    final raw = prefs.getString(_keyAdjustments);
+    if (raw == null) return const PrayerTimeAdjustments();
+    try {
+      return PrayerTimeAdjustments.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return const PrayerTimeAdjustments();
+    }
+  }
+
+  Future<void> saveAdjustments(PrayerTimeAdjustments adjustments) async {
+    final prefs = await _preferences;
+    await prefs.setString(_keyAdjustments, jsonEncode(adjustments.toJson()));
+  }
+
   // ========== SETTINGS (legacy support) ==========
 
   /// Save calculation method setting

@@ -320,6 +320,61 @@ enum MadhabId {
   }
 }
 
+/// User choice for how Fajr/Isha are bounded where twilight never ends
+/// (summer above ~48°). [auto] = angle-based above 48°, adhan's default
+/// (middle of the night) below.
+enum HighLatitudeRuleSetting {
+  auto(0),
+  middleOfTheNight(1),
+  seventhOfTheNight(2),
+  twilightAngle(3);
+
+  final int id;
+  const HighLatitudeRuleSetting(this.id);
+
+  static HighLatitudeRuleSetting fromId(int? id) => values.firstWhere(
+        (v) => v.id == id,
+        orElse: () => HighLatitudeRuleSetting.auto,
+      );
+}
+
+/// Per-prayer manual offsets in minutes ("tune" to match the local mosque).
+/// Keys: fajr, sunrise, dhuhr, asr, maghrib, isha.
+class PrayerTimeAdjustments {
+  static const keys = ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'];
+  static const int maxAbs = 30;
+
+  final Map<String, int> minutes;
+  const PrayerTimeAdjustments([this.minutes = const {}]);
+
+  int operator [](String key) => minutes[key] ?? 0;
+  bool get isEmpty => minutes.values.every((v) => v == 0);
+
+  PrayerTimeAdjustments copyWith(String key, int value) => PrayerTimeAdjustments(
+        {...minutes, key: value.clamp(-maxAbs, maxAbs)},
+      );
+
+  PrayerAdjustments toAdhan() => PrayerAdjustments(
+        fajr: this['fajr'],
+        sunrise: this['sunrise'],
+        dhuhr: this['dhuhr'],
+        asr: this['asr'],
+        maghrib: this['maghrib'],
+        isha: this['isha'],
+      );
+
+  Map<String, int> toJson() => {
+        for (final k in keys)
+          if (this[k] != 0) k: this[k],
+      };
+
+  factory PrayerTimeAdjustments.fromJson(Map<String, dynamic>? json) =>
+      PrayerTimeAdjustments({
+        for (final k in keys)
+          if (json?[k] is num) k: (json![k] as num).toInt().clamp(-maxAbs, maxAbs),
+      });
+}
+
 /// Service to calculate prayer times entirely OFFLINE using package:adhan
 class PrayerTimesApiService {
   /// Latitudes tried, in order, when the real latitude has no sunrise/sunset
@@ -371,8 +426,22 @@ class PrayerTimesApiService {
   /// High-latitude rule appropriate for [latitude] and [params].
   static HighLatitudeRule highLatitudeRuleFor(
     double latitude,
-    CalculationParameters params,
-  ) {
+    CalculationParameters params, {
+    HighLatitudeRuleSetting setting = HighLatitudeRuleSetting.auto,
+  }) {
+    switch (setting) {
+      case HighLatitudeRuleSetting.middleOfTheNight:
+        return HighLatitudeRule.middle_of_the_night;
+      case HighLatitudeRuleSetting.seventhOfTheNight:
+        return HighLatitudeRule.seventh_of_the_night;
+      case HighLatitudeRuleSetting.twilightAngle:
+        // Needs an Isha angle; interval-based methods use 1/7 instead
+        return params.ishaAngle != null
+            ? HighLatitudeRule.twilight_angle
+            : HighLatitudeRule.seventh_of_the_night;
+      case HighLatitudeRuleSetting.auto:
+        break;
+    }
     if (latitude.abs() < highLatitudeThreshold) {
       return HighLatitudeRule.middle_of_the_night;
     }
@@ -390,10 +459,12 @@ class PrayerTimesApiService {
     double latitude,
     double longitude,
     DateTime day,
-    CalculationParameters params,
-  ) {
+    CalculationParameters params, {
+    HighLatitudeRuleSetting highLatitudeRule = HighLatitudeRuleSetting.auto,
+  }) {
     final components = DateComponents(day.year, day.month, day.day);
-    params.highLatitudeRule = highLatitudeRuleFor(latitude, params);
+    params.highLatitudeRule =
+        highLatitudeRuleFor(latitude, params, setting: highLatitudeRule);
     try {
       return PrayerTimes.utc(Coordinates(latitude, longitude), components, params);
     } on ArgumentError catch (e) {
@@ -426,6 +497,8 @@ class PrayerTimesApiService {
     double elevation = 0,
     bool verbose = true,
     int hijriOffsetDays = 0,
+    HighLatitudeRuleSetting highLatitudeRule = HighLatitudeRuleSetting.auto,
+    PrayerTimeAdjustments adjustments = const PrayerTimeAdjustments(),
   }) async {
     date ??= DateTime.now();
     // The calendar day being calculated. Everything is computed as absolute
@@ -457,10 +530,16 @@ class PrayerTimesApiService {
       final p = method.getParametersForDate(
           DateTime(d.year, d.month, d.day + hijriOffsetDays, 12));
       p.madhab = madhab.adhanMadhab;
+      // User "tune" offsets (on top of the method's own adjustments)
+      p.adjustments = adjustments.toAdhan();
       return p;
     }
 
-    final prayers = computeUtc(latitude, longitude, day, paramsFor(day));
+    PrayerTimes compute(DateTime d, CalculationParameters p) => computeUtc(
+        latitude, longitude, d, p,
+        highLatitudeRule: highLatitudeRule);
+
+    final prayers = compute(day, paramsFor(day));
 
     // ── Altitude (horizon dip) correction ───────────────────────────────────
     // The adhan package computes sunrise/sunset against a fixed sea-level
@@ -479,7 +558,7 @@ class PrayerTimesApiService {
         final elevParams = paramsFor(day);
         // Recompute sunset at the depressed horizon via the maghribAngle lever.
         elevParams.maghribAngle = (50.0 / 60.0) + dip;
-        final elevPrayers = computeUtc(latitude, longitude, day, elevParams);
+        final elevPrayers = compute(day, elevParams);
         final delta = elevPrayers.maghrib.difference(prayers.maghrib);
         // Sanity guard: a genuine dip delay is small and positive.
         if (delta.inSeconds > 0 && delta.inMinutes < 30) {
@@ -498,8 +577,7 @@ class PrayerTimesApiService {
 
     // Tomorrow's Fajr: needed for "next prayer" after Isha and for midnight.
     final nextDay = DateTime(day.year, day.month, day.day + 1);
-    final tomorrowPrayers =
-        computeUtc(latitude, longitude, nextDay, paramsFor(nextDay));
+    final tomorrowPrayers = compute(nextDay, paramsFor(nextDay));
 
     // Islamic midnight: halfway between Maghrib and the next Fajr.
     final nightDuration = tomorrowPrayers.fajr.difference(maghribUtc);

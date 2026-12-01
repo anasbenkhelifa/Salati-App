@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/services/hijri_date_service.dart';
+import '../../data/services/prayer_schedule.dart';
+import 'prayer_times_api_provider.dart';
 
 /// Today's Hijri date, shared by every screen ([instance]).
 ///
@@ -58,23 +61,61 @@ class HijriDateProvider extends ChangeNotifier {
 
   static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 
+  /// Pref: the Islamic day begins at Maghrib, so (when enabled) the Hijri
+  /// date advances at today's Maghrib instead of at midnight. Read natively
+  /// too (live notification title, widget).
+  static const String maghribRolloverKey = 'hijri_maghrib_rollover';
+  bool _maghribRollover = false;
+  bool get maghribRollover => _maghribRollover;
+
+  /// Today's Maghrib instant (null if prayer times aren't loaded).
+  DateTime? _todayMaghrib(DateTime n) {
+    final schedule = PrayerTimesApiProvider.instance.schedule;
+    if (schedule == null) return null;
+    final m = schedule.times[PrayerSchedule.maghrib];
+    return _day(m) == _day(n) ? m : null;
+  }
+
+  /// The Gregorian day whose Hijri date should be shown at [n].
+  DateTime _effectiveDay(DateTime n) {
+    if (_maghribRollover) {
+      final m = _todayMaghrib(n);
+      if (m != null && !n.isBefore(m)) {
+        return DateTime(n.year, n.month, n.day + 1);
+      }
+    }
+    return _day(n);
+  }
+
+  /// Enable/disable the Maghrib day change and reload.
+  Future<void> setMaghribRollover(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(maghribRolloverKey, enabled);
+    _maghribRollover = enabled;
+    await refresh();
+  }
+
   /// Load today's Hijri date. Cheap when already loaded for today; reloads
   /// after midnight. Also arms the midnight/resume rollover.
   Future<void> initialize() {
     _ensureRollover();
-    final today = _day(now());
+    final today = _effectiveDay(now());
     if (_hijriDate != null && _loadedFor == today) return Future.value();
     return _loading ??= _load().whenComplete(() => _loading = null);
   }
 
   Future<void> _load() async {
-    final today = _day(now());
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _maghribRollover = prefs.getBool(maghribRolloverKey) ?? false;
+    } catch (_) {}
+    final today = _effectiveDay(now());
     _isLoading = true;
     _error = null;
     if (_hijriDate == null) notifyListeners();
 
     try {
-      final date = await _service.getAdjustedHijriDate(now());
+      final date = await _service.getAdjustedHijriDate(today);
       _offset = await _service.getHijriOffset();
       if (date != null) {
         _hijriDate = date;
@@ -96,17 +137,23 @@ class HijriDateProvider extends ChangeNotifier {
     _lifecycle ??= AppLifecycleListener(onResume: checkForNewDay);
   }
 
+  /// Next moment the shown date can change: midnight, or today's Maghrib
+  /// when the Maghrib day change is enabled.
   void _scheduleMidnight() {
     _midnightTimer?.cancel();
     final current = now();
-    final next = DateTime(current.year, current.month, current.day + 1, 0, 0, 5);
+    var next = DateTime(current.year, current.month, current.day + 1, 0, 0, 5);
+    final maghrib = _maghribRollover ? _todayMaghrib(current) : null;
+    if (maghrib != null && maghrib.isAfter(current) && maghrib.isBefore(next)) {
+      next = maghrib.add(const Duration(seconds: 2));
+    }
     _midnightTimer = Timer(next.difference(current), checkForNewDay);
   }
 
   /// Reload if the calendar day changed since the date was computed.
   void checkForNewDay() {
     final loaded = _loadedFor;
-    if (loaded == null || _day(now()) != loaded) {
+    if (loaded == null || _effectiveDay(now()) != loaded) {
       initialize();
     } else {
       _scheduleMidnight();

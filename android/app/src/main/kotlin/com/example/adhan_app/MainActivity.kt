@@ -204,6 +204,11 @@ class MainActivity : FlutterActivity() {
                     startActivity(intent)
                     result.success(true)
                 }
+                "getDiagnostics" -> result.success(Diagnostics.collect(this))
+                "openSettings" -> {
+                    val target = call.argument<String>("target") ?: "app"
+                    result.success(Diagnostics.open(this, target))
+                }
                 "isIgnoringBatteryOptimizations" -> {
                     result.success(
                         AdhanAlarmScheduler.isIgnoringBatteryOptimizations(this)

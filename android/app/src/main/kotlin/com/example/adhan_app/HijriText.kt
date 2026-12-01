@@ -6,7 +6,6 @@ import android.icu.util.ULocale
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 
 /**
@@ -35,7 +34,14 @@ object HijriText {
 
     fun today(context: Context): Parts {
         val prefs = NativePrefs.flutter(context)
-        val key = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        // Optional: the Islamic day begins at Maghrib (same rule as the app)
+        var dayShift = 0
+        if (prefs.getBoolean("flutter.hijri_maghrib_rollover", false)) {
+            val maghrib = AdhanAlarmScheduler.getPrayerDay(context, Calendar.getInstance())?.epochs?.get(3)
+            if (maghrib != null && System.currentTimeMillis() >= maghrib) dayShift = 1
+        }
+        val dayCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, dayShift) }
+        val key = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(dayCal.time)
 
         fun parse(json: JSONObject?): Parts? {
             if (json == null) return null
@@ -62,7 +68,7 @@ object HijriText {
 
         // ICU fallback (API 24+), honouring the user's day offset
         val offset = try { prefs.getLong("flutter.hijri_offset", 0L).toInt() } catch (_: Exception) { 0 }
-        val greg = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, offset) }
+        val greg = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, offset + dayShift) }
         val ic = IslamicCalendar(ULocale("en@calendar=islamic-umalqura"))
         ic.calculationType = IslamicCalendar.CalculationType.ISLAMIC_UMALQURA
         ic.timeInMillis = greg.timeInMillis

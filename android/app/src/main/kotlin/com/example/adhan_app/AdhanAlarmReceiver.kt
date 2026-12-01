@@ -26,6 +26,8 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         private const val LATE_THRESHOLD_MS = 10 * 60 * 1000L
         const val MEDINA_ADHAN = "assets/audio/medina_adhan.mp3"
         private const val KEY_LAST_FIRED_OCCURRENCE = AdhanAlarmScheduler.KEY_LAST_FIRED_OCCURRENCE
+        // When the last real (non-test) prayer alarm was delivered (diagnostics)
+        const val KEY_LAST_FIRED_AT = "last_fired_at"
     }
     
     override fun onReceive(context: Context, intent: Intent?) {
@@ -60,7 +62,10 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 AdhanAlarmScheduler.scheduleNextAlarm(context)
                 return
             }
-            nativePrefs.edit().putString(KEY_LAST_FIRED_OCCURRENCE, occurrenceKey).apply()
+            nativePrefs.edit()
+                .putString(KEY_LAST_FIRED_OCCURRENCE, occurrenceKey)
+                .putLong(KEY_LAST_FIRED_AT, System.currentTimeMillis())
+                .apply()
         }
 
         // Acquire a partial wake lock to ensure we complete our work

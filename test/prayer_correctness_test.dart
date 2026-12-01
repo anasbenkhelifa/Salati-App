@@ -302,4 +302,53 @@ void main() {
     expect(s.next(justAfter).index, PrayerSchedule.fajr);
     expect(s.previous(justAfter).time, prevIsha);
   });
+
+  group('calculation options', () {
+    test('per-prayer adjustments shift exactly those prayers', () async {
+      final base = await calc(36.75, 3.06, DateTime(2026, 5, 10));
+      final tuned = await service.fetchPrayerTimesByCoordinates(
+        latitude: 36.75, longitude: 3.06,
+        method: CalculationMethodId.mwl, madhab: MadhabId.shafi,
+        date: DateTime(2026, 5, 10),
+        adjustments: const PrayerTimeAdjustments({'fajr': 2, 'isha': -3}),
+      );
+      int diffMin(int a, int b) => (a - b) ~/ Duration.millisecondsPerMinute;
+      expect(diffMin(tuned.timings.fajrMs!, base.timings.fajrMs!), 2);
+      expect(diffMin(tuned.timings.ishaMs!, base.timings.ishaMs!), -3);
+      expect(tuned.timings.dhuhrMs, base.timings.dhuhrMs);
+    });
+
+    test('adjustments are clamped and round-trip through JSON', () {
+      final a = const PrayerTimeAdjustments().copyWith('asr', 99);
+      expect(a['asr'], PrayerTimeAdjustments.maxAbs);
+      final back = PrayerTimeAdjustments.fromJson(a.toJson());
+      expect(back['asr'], PrayerTimeAdjustments.maxAbs);
+      expect(back['fajr'], 0);
+      expect(const PrayerTimeAdjustments().isEmpty, isTrue);
+    });
+
+    test('high-latitude rule setting changes London summer Fajr/Isha',
+        () async {
+      Future<AlAdhanTimings> london(HighLatitudeRuleSetting r) async =>
+          (await service.fetchPrayerTimesByCoordinates(
+            latitude: 51.5074, longitude: -0.1278,
+            method: CalculationMethodId.mwl, madhab: MadhabId.shafi,
+            date: DateTime(2026, 6, 21), highLatitudeRule: r,
+          )).timings;
+      final angle = await london(HighLatitudeRuleSetting.twilightAngle);
+      final seventh = await london(HighLatitudeRuleSetting.seventhOfTheNight);
+      final auto = await london(HighLatitudeRuleSetting.auto);
+      expect(auto.fajrMs, angle.fajrMs); // auto = angle-based above 48°
+      expect(seventh.fajrMs, isNot(angle.fajrMs));
+      for (final t in [angle, seventh]) {
+        expectStrictlyOrdered(t);
+      }
+    });
+
+    test('setting ids are stable (persisted)', () {
+      expect(HighLatitudeRuleSetting.fromId(null), HighLatitudeRuleSetting.auto);
+      expect(HighLatitudeRuleSetting.fromId(2),
+          HighLatitudeRuleSetting.seventhOfTheNight);
+    });
+  });
 }
