@@ -5,6 +5,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_theme_provider.dart';
 import '../widgets/pressable_scale.dart';
 import '../../core/localization/strings.dart';
+import '../../core/localization/western_digits.dart';
 import '../../core/localization/app_locale_provider.dart';
 import '../../core/tour/tour_key_registry.dart';
 import '../../core/tour/app_tour_service.dart';
@@ -21,6 +22,10 @@ import '../widgets/glass_container.dart';
 import '../widgets/ui_settings.dart';
 import '../widgets/app_sheet.dart';
 import '../../data/services/prayer_method_resolver.dart';
+import '../../domain/providers/hijri_date_provider.dart';
+import '../widgets/calculation_options_sheets.dart';
+import '../widgets/reliability_banner.dart';
+import 'reliability_screen.dart';
 
 /// Controls screen with full-screen notification, compass haptics, and theme settings
 class ControlsScreen extends StatefulWidget {
@@ -49,6 +54,11 @@ class _ControlsScreenState extends State<ControlsScreen> {
     QiblaProvider.instance?.addListener(_onProviderChange);
     QiblaProvider.instance?.loadSettings();
     AppThemeProvider.instance.addListener(_onThemeChange);
+    // Calculation options / Hijri / reliability subtitles
+    PrayerTimesApiProvider.instance.addListener(_onProviderChange);
+    HijriDateProvider.instance.addListener(_onProviderChange);
+    ReliabilityStatus.instance.addListener(_onProviderChange);
+    ReliabilityStatus.instance.refresh();
   }
 
   @override
@@ -56,6 +66,9 @@ class _ControlsScreenState extends State<ControlsScreen> {
     _isDisposed = true;
     QiblaProvider.instance?.removeListener(_onProviderChange);
     AppThemeProvider.instance.removeListener(_onThemeChange);
+    PrayerTimesApiProvider.instance.removeListener(_onProviderChange);
+    HijriDateProvider.instance.removeListener(_onProviderChange);
+    ReliabilityStatus.instance.removeListener(_onProviderChange);
     super.dispose();
   }
 
@@ -218,14 +231,57 @@ class _ControlsScreenState extends State<ControlsScreen> {
                           },
                         ),
                         const SizedBox(height: 12),
-                        // Battery optimization for Adhan reliability
+                        // High-latitude rule (Fajr/Isha where twilight
+                        // lasts all night)
                         AppOptionTile.navigation(
-                          icon: Icons.battery_saver,
-                          title: t(context, 'batteryOpt'),
-                          subtitle: t(context, 'batteryOptDesc'),
+                          icon: Icons.public_rounded,
+                          title: t(context, 'highLatRule'),
+                          subtitle: t(
+                            context,
+                            highLatitudeRuleKeys(PrayerTimesApiProvider
+                                    .instance.highLatitudeRule)
+                                .$1,
+                          ),
                           onTap: () async {
+                            await HighLatitudeRuleSheet.show(context);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Per-prayer minute adjustments (match the mosque)
+                        AppOptionTile.navigation(
+                          icon: Icons.more_time_rounded,
+                          title: t(context, 'adjustTimes'),
+                          subtitle: adjustmentsSummary(
+                            context,
+                            PrayerTimesApiProvider.instance.adjustments,
+                          ),
+                          onTap: () async {
+                            await PrayerAdjustmentsSheet.show(context);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Hijri day offset + Maghrib day change
+                        AppOptionTile.navigation(
+                          icon: Icons.calendar_month_outlined,
+                          title: t(context, 'hijriSettings'),
+                          subtitle: hijriSettingsSummary(context),
+                          onTap: () async {
+                            await HijriDateSettingsSheet.show(context);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Adhan reliability check (battery, exact alarms,
+                        // notifications, phone-maker autostart)
+                        AppOptionTile.navigation(
+                          icon: Icons.health_and_safety_outlined,
+                          title: t(context, 'relTitle'),
+                          subtitle: _reliabilitySubtitle(context),
+                          onTap: () {
                             HapticFeedback.lightImpact();
-                            await AdhanAlarmService.openBatterySettings();
+                            ReliabilityScreen.open(context);
                           },
                         ),
                         const SizedBox(height: 12),
@@ -259,6 +315,18 @@ class _ControlsScreenState extends State<ControlsScreen> {
       ),
       ),
     );
+  }
+
+  /// "All good" / "2 things to check" once checked, else what it does.
+  String _reliabilitySubtitle(BuildContext context) {
+    final status = ReliabilityStatus.instance;
+    if (!status.hasChecked || status.report == null) {
+      return t(context, 'relTileSubtitle');
+    }
+    final n = status.issues.length;
+    if (n == 0) return t(context, 'relAllGood');
+    if (n == 1) return westernDigits(t(context, 'relOneIssue'));
+    return westernDigits(tf(context, 'relIssuesFound', {'n': n}));
   }
 
   String _getLiveNotifModeString(BuildContext context) {
