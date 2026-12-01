@@ -770,9 +770,13 @@ class _OverlayCard extends StatelessWidget {
     final onGradient = AppTheme.currentOnAccentGradient;
 
     // Tour cards float over a spotlight with fixed room: cap the text
-    // scale so they stay on screen at Android's largest font sizes
+    // scale so they stay on screen at Android's largest font sizes.
+    // showGeneralDialog adds no Material: without one the text fell back to
+    // MaterialApp's fallback style (monospace "Welcome to Salati").
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.4,
+      child: Material(
+      type: MaterialType.transparency,
       child: Directionality(
       textDirection: lang == 'ar' ? TextDirection.rtl : TextDirection.ltr,
       child: Center(
@@ -892,6 +896,7 @@ class _OverlayCard extends StatelessWidget {
         ),
       ),
       ),
+    ),
     ),
     );
   }
