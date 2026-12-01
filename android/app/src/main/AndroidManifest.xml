@@ -73,6 +73,13 @@
                 android:value="religiousPrayerTimes" />
         </service>
         
+        <!-- Daily job that refills the pre-calculated prayer times when the
+             app hasn't been opened for months (headless Flutter engine) -->
+        <service
+            android:name=".BackgroundRefreshJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- BroadcastReceiver to restart notification if dismissed -->
         <receiver
             android:name=".NotificationDismissReceiver"

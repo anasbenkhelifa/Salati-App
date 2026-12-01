@@ -7,8 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:adhan_app/data/services/prayer_times_api_service.dart';
 import 'package:adhan_app/data/services/prayer_schedule.dart';
 import 'package:adhan_app/data/services/prayer_method_resolver.dart';
-import 'package:adhan_app/domain/providers/prayer_times_api_provider.dart'
-    show computePrayerTimesByDateInBackground;
+import 'package:adhan_app/data/services/prayer_cache_builder.dart';
 
 /// Regression tests for the critical calculation bugs: DST-day offsets,
 /// high-latitude Isha/Fajr collapse, polar crashes, renamed timezones, and

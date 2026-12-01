@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show LicenseRegistry, LicenseEntryWithLineBreaks;
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show MethodChannel, rootBundle;
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -15,13 +15,32 @@ import 'notification_manager.dart';
 import 'data/services/adhan_selection_service.dart';
 import 'domain/providers/prayer_times_api_provider.dart';
 import 'data/services/prayer_times_cache_service.dart';
+import 'data/services/prayer_cache_builder.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
-import 'dart:ui' show PlatformDispatcher;
+import 'dart:ui' show DartPluginRegistrant, PlatformDispatcher;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'firebase_options.dart';
 import 'data/services/analytics_service.dart';
 import 'data/services/push_notification_service.dart';
+
+/// Headless entry point started by the native background job
+/// (BackgroundRefreshJob.kt) when the app hasn't been opened for a long time
+/// and the pre-calculated prayer times are running out. Recomputes them from
+/// the saved settings — no UI, no Firebase — then reports back so the native
+/// side can re-arm alarms and shut the engine down.
+@pragma('vm:entry-point')
+Future<void> backgroundRefreshMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+  const channel = MethodChannel('com.example.adhan_app/background');
+  var ok = false;
+  try {
+    ok = await refreshPrayerCacheFromSavedSettings();
+  } finally {
+    await channel.invokeMethod('done', ok);
+  }
+}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();

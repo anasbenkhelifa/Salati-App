@@ -1,12 +1,11 @@
 import 'dart:async';
-import 'dart:isolate';
 import 'package:flutter/widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:timezone/timezone.dart' as tz;
-import 'package:timezone/data/latest_all.dart' as tz_data;
 import '../../data/services/prayer_times_api_service.dart';
 import '../../data/services/prayer_schedule.dart';
+import '../../data/services/prayer_cache_builder.dart';
 import '../../data/services/prayer_times_cache_service.dart';
 import '../../data/services/bilingual_location_service.dart';
 import '../../data/services/qibla_api_service.dart';
@@ -387,7 +386,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
   /// Number of days to pre-calculate ahead so alarms, the live notification
   /// and the widget stay exact while the app isn't opened (fully offline).
   /// ~55 KB of JSON; computed in a background isolate.
-  static const int _daysToCacheAhead = 180;
+  static const int _daysToCacheAhead = prayerCacheDaysAhead;
 
   /// Bumped on every multi-day cache build; a build that finishes after a
   /// newer one started (location/method changed meanwhile) is discarded
@@ -1169,72 +1168,4 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       return true;
     }
   }
-}
-
-/// [computePrayerTimesByDate] on a background isolate (keeps the UI thread
-/// free). Top-level so the closure captures only sendable primitives.
-Future<Map<String, Map<String, dynamic>>> computePrayerTimesByDateInBackground({
-  required double lat,
-  required double lng,
-  required CalculationMethodId method,
-  required MadhabId madhab,
-  required double elevation,
-  required DateTime startDay,
-  required int days,
-  int hijriOffsetDays = 0,
-  HighLatitudeRuleSetting highLatitudeRule = HighLatitudeRuleSetting.auto,
-  Map<String, int> adjustments = const {},
-}) =>
-    Isolate.run(() => computePrayerTimesByDate(
-          lat: lat,
-          lng: lng,
-          method: method,
-          madhab: madhab,
-          elevation: elevation,
-          startDay: startDay,
-          days: days,
-          hijriOffsetDays: hijriOffsetDays,
-          highLatitudeRule: highLatitudeRule,
-          adjustments: adjustments,
-        ));
-
-/// Compute [days] days of prayer times starting at [startDay] (calendar
-/// date), keyed 'yyyy-MM-dd'. Each entry has display "HH:mm" strings plus
-/// absolute instants (FajrMs…, NextFajrMs). Top-level so it can run in a
-/// background isolate (it initializes its own timezone database).
-Future<Map<String, Map<String, dynamic>>> computePrayerTimesByDate({
-  required double lat,
-  required double lng,
-  required CalculationMethodId method,
-  required MadhabId madhab,
-  required double elevation,
-  required DateTime startDay,
-  required int days,
-  int hijriOffsetDays = 0,
-  HighLatitudeRuleSetting highLatitudeRule = HighLatitudeRuleSetting.auto,
-  Map<String, int> adjustments = const {},
-}) async {
-  tz_data.initializeTimeZones();
-  final service = PrayerTimesApiService();
-  final dateFormat = DateFormat('yyyy-MM-dd', 'en_US');
-  final byDate = <String, Map<String, dynamic>>{};
-  for (int i = 0; i < days; i++) {
-    final date = DateTime(startDay.year, startDay.month, startDay.day + i);
-    final response = await service.fetchPrayerTimesByCoordinates(
-      latitude: lat,
-      longitude: lng,
-      method: method,
-      madhab: madhab,
-      date: date,
-      elevation: elevation,
-      verbose: false,
-      hijriOffsetDays: hijriOffsetDays,
-      highLatitudeRule: highLatitudeRule,
-      adjustments: PrayerTimeAdjustments(adjustments),
-    );
-    byDate[dateFormat.format(date)] = response.timings.toJsonMap()
-      ..remove('Imsak')
-      ..remove('Midnight');
-  }
-  return byDate;
 }
