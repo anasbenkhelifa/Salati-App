@@ -241,6 +241,11 @@ class _QiblaScreenState extends State<QiblaScreen>
               ),
               const SizedBox(height: 16),
               Container(
+                // The tour's Qibla step spotlights this card when there is no
+                // dial (only one of the two exists at a time). Without a
+                // target the step was dropped mid-tour on phones whose
+                // compass gives up a few seconds after the page opens.
+                key: TourKeyRegistry.instance.compassDialKey,
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   color: AppTheme.currentActiveGlow.withValues(alpha: 0.1),

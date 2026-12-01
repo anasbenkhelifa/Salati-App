@@ -432,6 +432,19 @@ class AppTourService {
 
   /// The last step's tooltip card, or (with [welcome]) the welcome card —
   /// for layout tests.
+  /// One coach-mark step on [key], for tests.
+  @visibleForTesting
+  static Future<void> debugShowStep(BuildContext context, GlobalKey key) =>
+      _showSingleStep(
+        context,
+        key: key,
+        stepIndex: 0,
+        icon: Icons.explore,
+        title: tLang('en', 'tourQiblaTitle'),
+        description: tLang('en', 'tourQiblaBody'),
+        lang: 'en',
+      );
+
   @visibleForTesting
   static Widget debugTourCard(String lang, {bool welcome = false}) {
     if (welcome) {
@@ -512,7 +525,22 @@ class AppTourService {
     final completer = Completer<void>();
     final placement = _cardPlacement(context, key, contentAlign);
 
-    final tutorial = TutorialCoachMark(
+    // tutorial_coach_mark calls skip() ITSELF when a step's target widget
+    // disappears — e.g. the Qibla dial turning into the "no compass" card a
+    // few seconds after the tour starts on phones without a magnetometer.
+    // Treating that as the user's Skip marked the tour done and ended it
+    // after step 1 (then the battery/update prompts appeared). Only a tap on
+    // our own Skip button ends the tour; any other skip moves on.
+    var userSkipped = false;
+    late final TutorialCoachMark tutorial;
+    final skipStyle = TextStyle(
+      color: Colors.white.withValues(alpha: 0.85),
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+      decoration: TextDecoration.none,
+    );
+
+    tutorial = TutorialCoachMark(
       targets: [
         TargetFocus(
           identify: key.toString(),
@@ -547,14 +575,30 @@ class AppTourService {
       pulseAnimationDuration: const Duration(milliseconds: 1100),
       hideSkip: false,
       textSkip: tLang(lang, 'skipTour'),
-      textStyleSkip: TextStyle(
-        color: Colors.white.withValues(alpha: 0.85),
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        decoration: TextDecoration.none,
+      textStyleSkip: skipStyle,
+      // Same look as the library's Skip; the inner detector wins the tap,
+      // so we know the user pressed it.
+      skipWidget: Semantics(
+        button: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            userSkipped = true;
+            tutorial.skip();
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Text(tLang(lang, 'skipTour'), style: skipStyle),
+          ),
+        ),
       ),
       alignSkip: AlignmentDirectional.topEnd,
       onSkip: () {
+        if (!userSkipped) {
+          debugPrint('[AppTourService] Step ${stepIndex + 1}: target gone, moving on');
+          if (!completer.isCompleted) completer.complete();
+          return true; // close this step's overlay; the tour continues
+        }
         _markCompleted();
         running.value = false;
         if (!completer.isCompleted) completer.complete();
