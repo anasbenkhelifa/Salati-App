@@ -102,6 +102,41 @@ flutter {
     source = "../.."
 }
 
+// Version codes. Flutter adds 2000 to arm64 --split-per-abi APKs (pubspec +8
+// installs as 2008) but nothing to universal APKs or app bundles. Installed
+// copies are on 2007+, so a universal or Play build numbered 8 would be a
+// downgrade that Android refuses. Split arm64 builds are the normal release;
+// any other release must be given its code explicitly:
+//   flutter build appbundle --build-number=<2000 + N> ...
+val minReleaseVersionCode = 2008
+// A release signed with the debug key cannot update anyone's install. Refuse
+// to build one unless that is asked for (-PallowDebugSigning, for CI checks).
+gradle.taskGraph.whenReady {
+    val releaseSigned = android.signingConfigs.findByName("release") != null
+    val buildsRelease = allTasks.any {
+        it.project == project && it.name.contains("Release") &&
+            (it.name.startsWith("assemble") || it.name.startsWith("bundle") ||
+                it.name.startsWith("package"))
+    }
+    val splitPerAbi = project.findProperty("split-per-abi")?.toString() == "true"
+    val effectiveCode = flutter.versionCode + if (splitPerAbi) 2000 else 0
+    if (buildsRelease && effectiveCode < minReleaseVersionCode) {
+        throw GradleException(
+            "This release would have versionCode $effectiveCode, lower than installed " +
+                "copies ($minReleaseVersionCode+): Android would refuse it as a downgrade. " +
+                "Build with --split-per-abi, or pass --build-number=<2000 + N> " +
+                "(see RELEASING.md)."
+        )
+    }
+    if (buildsRelease && !releaseSigned && !project.hasProperty("allowDebugSigning")) {
+        throw GradleException(
+            "android/key.properties not found: this release would be signed with the " +
+                "debug key and could not update an installed Salati. Add the keystore, " +
+                "or pass -PallowDebugSigning to build an unsigned-for-release test artifact."
+        )
+    }
+}
+
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
     // JVM unit tests for the pure scheduling logic (./gradlew testDebugUnitTest)

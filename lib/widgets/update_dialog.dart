@@ -209,14 +209,19 @@ class _UpdateDialogState extends State<_UpdateDialog>
         actionTap = _startUpdate;
     }
 
-    // Forced update: block dismissal (no Later, swallow back button)
-    final showLater = !widget.forced && _phase != _Phase.downloading;
+    // Forced update: block dismissal (no Later, swallow back button) — but
+    // never trap the user: once the download or install has FAILED (file
+    // missing, bad hash, wrong ABI, no network) the app must stay usable.
+    final failedForced = widget.forced && _phase == _Phase.error;
+    final dismissible =
+        (!widget.forced || failedForced) && _phase != _Phase.downloading;
+    final showLater = dismissible;
 
     // Forced update: never dismissible. Optional update: not dismissible
     // while the APK downloads (back and barrier taps both go through
     // PopScope), so the download can't be orphaned mid-way.
     return PopScope(
-      canPop: !widget.forced && _phase != _Phase.downloading,
+      canPop: dismissible,
       child: AlertDialog(
         // Long changelogs / large fonts / landscape: scroll, never overflow
         scrollable: true,

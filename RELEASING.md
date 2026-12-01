@@ -5,7 +5,16 @@ Remote Config. Most releases need only an APK upload + two RC edits.
 
 ## Per-release steps
 
-1. Bump `version:` in `pubspec.yaml` (e.g. `3.1.0+5`).
+1. Bump `version:` in `pubspec.yaml` (e.g. `3.1.0+9`). The number after `+`
+   only ever goes up. Android's versionCode for the arm64 split APK is
+   **2000 + that number** (Flutter adds 2000 for arm64), and installed copies
+   are already on 2007+. So:
+   - the arm64 split APK below is the normal release;
+   - a universal APK or a Play app bundle gets no +2000 by itself: pass
+     `--build-number=<2000 + N>` or Android refuses it as a downgrade.
+   `android/app/build.gradle.kts` fails a release build that would break this,
+   and fails one without `android/key.properties` (a debug-signed APK cannot
+   update anyone; `-PallowDebugSigning` is for CI checks only).
 2. Build the **arm64 split** APK (covers all 64-bit phones, ~29 MB vs ~74 MB
    for a universal APK — a universal build ships 3 CPU architectures, each
    device needs only one):
