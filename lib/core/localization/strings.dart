@@ -1369,6 +1369,11 @@ String tLang(String langCode, String key) {
   return _strings[langCode]?[key] ?? _strings['en']?[key] ?? key;
 }
 
+/// Whether [key] is a localization key (e.g. to tell an error code a
+/// provider returned from raw exception text before showing it).
+bool isLocalizationKey(String? key) =>
+    key != null && (_strings['en']?.containsKey(key) ?? false);
+
 /// [t] with `{name}` placeholders filled from [args]
 /// (e.g. `tf(context, 'versionLabel', {'version': '3.1'})`).
 String tf(BuildContext context, String key, Map<String, Object> args) {

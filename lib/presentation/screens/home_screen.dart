@@ -183,30 +183,25 @@ class _HomeScreenState extends State<HomeScreen>
       borderRadius: 32,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // Row 1: digital time and Hijri date. Both sides may shrink
-          // (FittedBox / ellipsis) instead of overflowing on narrow screens,
-          // with large fonts, or with long French/Arabic month names.
-          final header = Row(
+          // Row 1: digital time and Hijri date. Each takes its natural
+          // width; when both don't fit (large fonts, small phones, long
+          // month names) the chip wraps onto its own line instead of being
+          // cut to "21 Juma…". The clock still scales down (FittedBox) and
+          // the chip still ellipsizes as a last resort.
+          final header = Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 10,
             children: [
-              Flexible(
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: ValueListenableBuilder<DateTime>(
-                      valueListenable: clock,
-                      builder: (context, now, _) => _buildDigitalTime(now),
-                    ),
-                  ),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: ValueListenableBuilder<DateTime>(
+                  valueListenable: clock,
+                  builder: (context, now, _) => _buildDigitalTime(now),
                 ),
               ),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: _buildHijriChip(context),
-                ),
-              ),
+              _buildHijriChip(context),
             ],
           );
 
@@ -380,10 +375,16 @@ class _HomeScreenState extends State<HomeScreen>
     }
 
     if (state == PrayerDataState.error) {
+      // Say what failed (e.g. 'setupFailed' when no GPS fix came in time)
+      // instead of a bare "Something went wrong".
+      final errorKey = _prayerProvider.errorMessage;
       return _buildErrorState(
         context,
         icon: Icons.error_outline,
-        message: t(context, 'somethingWentWrong'),
+        message: t(
+          context,
+          isLocalizationKey(errorKey) ? errorKey! : 'somethingWentWrong',
+        ),
         buttonLabel: t(context, 'retry'),
         onPressed: () => _prayerProvider.requestPermission(),
         secondaryLabel: t(context, 'chooseCityManually'),
