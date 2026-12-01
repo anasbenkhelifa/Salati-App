@@ -426,7 +426,18 @@ class SheetHeader extends StatelessWidget {
               ],
             ),
           ),
-          if (trailing != null) Flexible(child: trailing!),
+          // Trailing keeps its natural width (a Flexible here took half the
+          // row: the close button floated mid-header and titles wrapped
+          // early); capped so a wide trailing can't squeeze the title out.
+          if (trailing != null) ...[
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.sizeOf(context).width * 0.45,
+              ),
+              child: trailing!,
+            ),
+          ],
         ],
       ),
     );
