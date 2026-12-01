@@ -369,23 +369,37 @@ object AdhanAlarmScheduler {
      * Next occurrence of every prayer, chosen across yesterday/today/tomorrow.
      * Element i is (day, epoch) for prayer i, or null if unknown.
      */
-    fun nextOccurrences(context: Context, now: Long = System.currentTimeMillis()): Array<Pair<PrayerDay, Long>?> {
+    fun nextOccurrences(
+        context: Context,
+        now: Long = System.currentTimeMillis(),
+        pending: Set<String> = emptySet()
+    ): Array<Pair<PrayerDay, Long>?> {
         val days = (-1..1).mapNotNull { getPrayerDay(context, dayOffset(it)) }
         val lastFired = NativePrefs.native(context)
             .getString(KEY_LAST_FIRED_OCCURRENCE, null)
-        return selectNextOccurrences(days, now, lastFired)
+        return selectNextOccurrences(days, now, lastFired, pending)
     }
+
+    /** How long an armed-but-undelivered alarm keeps its slot (late delivery). */
+    const val OVERDUE_GRACE_MS = 10 * 60 * 1000L
 
     /** Pure core of [nextOccurrences] (unit-tested). */
     fun selectNextOccurrences(
         days: List<PrayerDay>,
         now: Long,
-        lastFired: String?
+        lastFired: String?,
+        pending: Set<String> = emptySet()
     ): Array<Pair<PrayerDay, Long>?> = Array(5) { i ->
         var best: Pair<PrayerDay, Long>? = null
         for (d in days) {
             val e = d.epochs[i]
-            if (e <= now) continue
+            // A passed occurrence is kept only while its alarm is armed and
+            // not yet delivered (inexact / deferred alarm, a few minutes
+            // late): re-arming the slot for tomorrow would silently drop it.
+            // It is re-armed for "now" and fires at once.
+            if (e <= now &&
+                !(occurrenceKey(i, d) in pending && e > now - OVERDUE_GRACE_MS)
+            ) continue
             // An occurrence that already fired (e.g. an inexact alarm that
             // ran a little early) must not be re-armed.
             if (occurrenceKey(i, d) == lastFired) continue
@@ -405,7 +419,7 @@ object AdhanAlarmScheduler {
     fun scheduleUpcoming(context: Context): Int {
         var scheduled = 0
         try {
-            val next = nextOccurrences(context)
+            val next = nextOccurrences(context, pending = MissedAdhanTracker.pendingKeys(context))
             val armed = HashMap<String, Long>()
             for (i in 0..4) {
                 val occ = next[i]

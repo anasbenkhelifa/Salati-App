@@ -43,8 +43,18 @@ class MidnightRefreshReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             
-            // Exact when permitted, inexact otherwise (never throws)
-            AdhanAlarmScheduler.setAlarmSafely(context, midnight.timeInMillis, pendingIntent)
+            // A plain wake-up alarm, NOT allow-while-idle: in Doze, Android
+            // allows an app one allow-while-idle alarm per ~9 minutes, so a
+            // midnight refresh spending it could delay an Isha/Fajr adhan due
+            // right after midnight. The refresh isn't time-critical: in Doze
+            // it runs at the next maintenance window or when the screen
+            // turns on (the prayer alarms themselves are armed already).
+            try {
+                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                alarmManager.set(AlarmManager.RTC_WAKEUP, midnight.timeInMillis, pendingIntent)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to schedule midnight refresh: ${e.message}")
+            }
 
             Log.d(TAG, "Scheduled midnight refresh for ${midnight.time}")
         }
@@ -68,6 +78,7 @@ class MidnightRefreshReceiver : BroadcastReceiver() {
     
     override fun onReceive(context: Context, intent: Intent) {
         Log.d(TAG, "Midnight refresh triggered!")
+        AdhanForegroundService.restoreInterruptedAlarmVolume(context)
 
         // 1. Re-arm every prayer alarm for its next occurrence (also re-arms
         //    this midnight alarm). Independent of the steps below.

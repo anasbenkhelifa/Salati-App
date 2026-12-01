@@ -56,6 +56,13 @@ object MissedAdhanTracker {
         return out
     }
 
+    /** Occurrences armed earlier and not delivered yet (may be overdue). */
+    fun pendingKeys(context: Context): Set<String> {
+        val prefs = NativePrefs.native(context)
+        val fired = readFired(prefs.getString(KEY_FIRED, null)).toSet()
+        return readArmed(prefs.getString(KEY_ARMED, null)).keys - fired
+    }
+
     /** Called by [AdhanAlarmReceiver] for every delivered occurrence. */
     fun recordFired(context: Context, key: String) {
         val prefs = NativePrefs.native(context)

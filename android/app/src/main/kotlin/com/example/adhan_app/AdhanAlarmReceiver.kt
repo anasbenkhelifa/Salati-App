@@ -78,13 +78,6 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         wakeLock.acquire(10 * 1000L) // 10 seconds max
         
         try {
-            // Keep the alarm chain alive no matter which alert mode runs below
-            // (silent/vibrate used to return early and skip rescheduling)
-            AdhanAlarmScheduler.scheduleNextAlarm(context)
-
-            // Rebase the home-screen widget's live countdown to the next prayer
-            PrayerWidgetProvider.updateAll(context)
-
             // Get language preference from SharedPreferences
             val prefs = NativePrefs.flutter(context)
             val isArabic = prefs.getString("flutter.app_language", "ar") == "ar"
@@ -235,6 +228,17 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             Log.e(TAG, "Error starting Adhan service: ${e.message}", e)
         } finally {
+            // Bookkeeping AFTER the adhan has been started (it re-parses the
+            // whole cache and redraws three widgets — slow on a cold start of
+            // a low-end phone). In `finally`, so it also runs after every
+            // early return (silent, vibrate, muted, late): the alarm chain
+            // stays alive whatever the alert mode.
+            try {
+                AdhanAlarmScheduler.scheduleNextAlarm(context)
+                PrayerWidgetProvider.updateAll(context)
+            } catch (e: Exception) {
+                Log.e(TAG, "Re-arming after the alarm failed: ${e.message}", e)
+            }
             if (wakeLock.isHeld) {
                 wakeLock.release()
             }

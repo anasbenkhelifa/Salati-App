@@ -41,6 +41,7 @@ class MainActivity : FlutterActivity() {
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !fromHistory) pendingPage = pageFrom(intent)
         super.onCreate(savedInstanceState)
+        AdhanForegroundService.restoreInterruptedAlarmVolume(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -141,12 +142,17 @@ class MainActivity : FlutterActivity() {
                 }
                 "openInstallPermissionSettings" -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        startActivity(
-                            Intent(
-                                android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                android.net.Uri.parse("package:$packageName")
+                        try {
+                            startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    android.net.Uri.parse("package:$packageName")
+                                )
                             )
-                        )
+                        } catch (e: Exception) {
+                            // Screen missing on some builds: app details instead
+                            Diagnostics.open(this, "app")
+                        }
                     }
                     result.success(true)
                 }
@@ -236,16 +242,14 @@ class MainActivity : FlutterActivity() {
                 "openExactAlarmSettings" -> {
                     val intent = AdhanAlarmScheduler.getExactAlarmSettingsIntent(this)
                     if (intent != null) {
-                        startActivity(intent)
-                        result.success(true)
+                        // Falls back to app details where the screen is missing
+                        result.success(Diagnostics.open(this, "exactAlarms"))
                     } else {
                         result.success(false) // Not needed on older Android
                     }
                 }
                 "openBatterySettings" -> {
-                    val intent = AdhanAlarmScheduler.getBatteryOptimizationIntent(this)
-                    startActivity(intent)
-                    result.success(true)
+                    result.success(Diagnostics.open(this, "battery"))
                 }
                 "getDiagnostics" -> result.success(Diagnostics.collect(this))
                 "openSettings" -> {

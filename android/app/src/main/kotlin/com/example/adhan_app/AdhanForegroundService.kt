@@ -69,6 +69,26 @@ class AdhanForegroundService : Service() {
         private var instance: AdhanForegroundService? = null
         
         fun getInstance(): AdhanForegroundService? = instance
+
+        /**
+         * Restore an alarm volume left at max by a process killed mid-adhan
+         * (force stop gives no sticky restart). Called from every entry point
+         * so a morning alarm clock doesn't ring at max volume for hours.
+         */
+        fun restoreInterruptedAlarmVolume(context: Context) {
+            if (instance?.isAdhanPlaying == true) return
+            val native = NativePrefs.native(context)
+            val saved = native.getInt(KEY_SAVED_ALARM_VOLUME, -1)
+            if (saved < 0) return
+            try {
+                (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+                    .setStreamVolume(AudioManager.STREAM_ALARM, saved, 0)
+                Log.d(TAG, "Restored alarm volume $saved left by an interrupted adhan")
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not restore alarm volume: ${e.message}")
+            }
+            native.edit().remove(KEY_SAVED_ALARM_VOLUME).apply()
+        }
         fun isRunning(): Boolean = instance != null
     }
     
@@ -582,20 +602,7 @@ class AdhanForegroundService : Service() {
     }
 
     /** Restore an alarm volume saved by a process that died mid-adhan. */
-    private fun restorePersistedAlarmVolume() {
-        val native = NativePrefs.native(this)
-        val saved = native.getInt(KEY_SAVED_ALARM_VOLUME, -1)
-        if (saved >= 0 && !isAdhanPlaying) {
-            try {
-                (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
-                    .setStreamVolume(AudioManager.STREAM_ALARM, saved, 0)
-                Log.d(TAG, "Restored alarm volume $saved left by an interrupted adhan")
-            } catch (e: Exception) {
-                Log.e(TAG, "Could not restore alarm volume: ${e.message}")
-            }
-            native.edit().remove(KEY_SAVED_ALARM_VOLUME).apply()
-        }
-    }
+    private fun restorePersistedAlarmVolume() = restoreInterruptedAlarmVolume(this)
 
     /**
      * Stop Adhan playback and revert notification
@@ -644,6 +651,13 @@ class AdhanForegroundService : Service() {
                         startTicker()
                         Log.d(TAG, "Reverted to countdown notification")
                     } else {
+                        // Android 12+ can refuse a background startForeground
+                        // when the adhan ends with the screen off. Keep the
+                        // countdown visible as a plain notification (its
+                        // chronometer ticks by itself); the next alarm brings
+                        // the service back and takes it over.
+                        manager.notify(NOTIFICATION_ID, notification)
+                        LiveNotification.scheduleWindowAlarm(this)
                         stopTicker()
                         stopSelf()
                     }

@@ -21,6 +21,8 @@ class BootReceiver : BroadcastReceiver() {
         private const val ACTION_EXACT_ALARM_PERMISSION_CHANGED =
             "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
 
+        private const val KEY_LAST_QUICKBOOT = "last_quickboot_at"
+
         private val HANDLED_ACTIONS = setOf(
             // Before the first unlock (Direct Boot): re-arm from the mirror
             Intent.ACTION_LOCKED_BOOT_COMPLETED,
@@ -37,7 +39,17 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         if (action !in HANDLED_ACTIONS) return
+        // The QUICKBOOT actions aren't protected broadcasts: any app could
+        // send them in a loop. Honour them at most once a minute.
+        if (action.endsWith("QUICKBOOT_POWERON")) {
+            val prefs = NativePrefs.native(context)
+            val now = System.currentTimeMillis()
+            val last = prefs.getLong(KEY_LAST_QUICKBOOT, 0L)
+            if (now in last..(last + 60_000L)) return
+            prefs.edit().putLong(KEY_LAST_QUICKBOOT, now).apply()
+        }
         Log.d(TAG, "Rescheduling after $action")
+        AdhanForegroundService.restoreInterruptedAlarmVolume(context)
 
         // Re-arm every prayer alarm (and the midnight refresh) from cache
         try {

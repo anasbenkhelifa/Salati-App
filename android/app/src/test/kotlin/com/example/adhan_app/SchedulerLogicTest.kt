@@ -163,4 +163,31 @@ class SchedulerLogicTest {
             TimeZone.setDefault(saved)
         }
     }
+
+    @Test
+    fun lateUndeliveredAlarmKeepsItsSlot() {
+        val now = 1_800_000_000_000L
+        val hour = 60 * minute
+        fun day(key: String, base: Long) = AdhanAlarmScheduler.PrayerDay(
+            key, LongArray(5) { base + it * 3 * hour }, Array(5) { "00:00" }, null, null, false
+        )
+        // Today's Fajr was 2 min ago; tomorrow's is in ~24 h
+        val today = day("2027-01-15", now - 2 * minute)
+        val tomorrow = day("2027-01-16", now - 2 * minute + 24 * hour)
+        // Not armed earlier (fresh setup): skipped, tomorrow's is armed
+        val plain = AdhanAlarmScheduler.selectNextOccurrences(listOf(today, tomorrow), now, null)
+        assertEquals("2027-01-16", plain[0]!!.first.dateKey)
+        // Armed and still undelivered: keeps today's (fires at once)
+        val pending = setOf("Fajr_2027-01-15")
+        val late = AdhanAlarmScheduler.selectNextOccurrences(listOf(today, tomorrow), now, null, pending)
+        assertEquals("2027-01-15", late[0]!!.first.dateKey)
+        // Already delivered: never re-armed
+        val fired = AdhanAlarmScheduler.selectNextOccurrences(listOf(today, tomorrow), now, "Fajr_2027-01-15", pending)
+        assertEquals("2027-01-16", fired[0]!!.first.dateKey)
+        // Too late (beyond the grace): dropped, counted as missed instead
+        val stale = AdhanAlarmScheduler.selectNextOccurrences(
+            listOf(today, tomorrow), now + 20 * minute, null, pending
+        )
+        assertEquals("2027-01-16", stale[0]!!.first.dateKey)
+    }
 }
