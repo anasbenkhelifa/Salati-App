@@ -279,7 +279,8 @@ object AdhanAlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         
-        setAlarmSafely(context, triggerTime, pendingIntent)
+        // Same path as real adhans, so the in-app test exercises it
+        setPrayerAlarm(context, triggerTime, pendingIntent)
 
         Log.d(TAG, "Scheduled TEST $prayerName alarm for ${Date(triggerTime)} (in ${delayMs}ms)")
     }

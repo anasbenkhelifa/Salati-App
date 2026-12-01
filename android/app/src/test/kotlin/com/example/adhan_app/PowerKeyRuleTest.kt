@@ -30,4 +30,13 @@ class PowerKeyRuleTest {
     fun screenNeverLitSinceTheAlarmStops() {
         assertTrue(PowerKeyRule.shouldStop(screenOnAtAlarm = false, userUnlocked = false, msSinceScreenOn = null))
     }
+
+    @Test
+    fun autoUnlockRightAsTheScreenLightsIsNotDeliberate() {
+        // No screen lock / face unlock: USER_PRESENT ~200 ms after SCREEN_ON
+        assertFalse(PowerKeyRule.isDeliberateUnlock(screenOnAt = 10_000, presentAt = 10_200))
+        // A real unlock takes the user a moment
+        assertTrue(PowerKeyRule.isDeliberateUnlock(screenOnAt = 10_000, presentAt = 13_000))
+        assertFalse(PowerKeyRule.isDeliberateUnlock(screenOnAt = 10_000, presentAt = 0))
+    }
 }

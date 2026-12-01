@@ -58,6 +58,8 @@ class AdhanForegroundService : Service() {
         const val EXTRA_IS_ASSET = "is_asset"
         /** Whether the screen was on when the alarm fired (see PowerKeyRule). */
         const val EXTRA_SCREEN_ON_AT_ALARM = "screen_on_at_alarm"
+        /** SystemClock.elapsedRealtime() when the alarm fired. */
+        const val EXTRA_ALARM_ELAPSED = "alarm_elapsed"
         
         // Grace window: 30 minutes after prayer
         const val GRACE_WINDOW_MINUTES = 30
@@ -182,6 +184,10 @@ class AdhanForegroundService : Service() {
     private var userPresentSinceScreenOn = false
     /** Screen state when the alarm fired (set from the start intent). */
     private var screenOnAtAlarm = false
+    /** elapsedRealtime of the alarm (0 = unknown, e.g. started from the app). */
+    private var alarmElapsed = 0L
+    /** When USER_PRESENT arrived (0 = not since the screen last lit). */
+    private var userPresentAt = 0L
     /** The screen turned on during this adhan (else SCREEN_OFF can't be a timeout). */
     private var screenTurnedOnSinceStart = false
     
@@ -257,10 +263,15 @@ class AdhanForegroundService : Service() {
                 val occurrenceKey = intent.getStringExtra(EXTRA_OCCURRENCE_KEY) ?: ""
                 val adhanPath = intent.getStringExtra(EXTRA_ADHAN_PATH) ?: "assets/audio/adhan.mp3"
                 val isAsset = intent.getBooleanExtra(EXTRA_IS_ASSET, true)
-                screenOnAtAlarm = if (intent.hasExtra(EXTRA_SCREEN_ON_AT_ALARM)) {
-                    intent.getBooleanExtra(EXTRA_SCREEN_ON_AT_ALARM, false)
-                } else {
-                    (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+                // Only for a new adhan: a duplicate START mid-adhan must not
+                // change the rule for the one already playing
+                if (!isAdhanPlaying) {
+                    screenOnAtAlarm = if (intent.hasExtra(EXTRA_SCREEN_ON_AT_ALARM)) {
+                        intent.getBooleanExtra(EXTRA_SCREEN_ON_AT_ALARM, false)
+                    } else {
+                        (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+                    }
+                    alarmElapsed = intent.getLongExtra(EXTRA_ALARM_ELAPSED, 0L)
                 }
                 startAdhanPlayback(prayerName, prayerTime, isArabic, occurrenceKey, adhanPath, isAsset)
 
@@ -796,10 +807,18 @@ class AdhanForegroundService : Service() {
         // can wake the screen) and how soon the screen went off again.
         playbackStartedAt = android.os.SystemClock.elapsedRealtime()
         val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-        // Lit by the notification before playback began: count from now
+        // Lit by a notification before playback began (the screen-on
+        // broadcast was missed): count from the alarm — the latest it can
+        // have lit — not from now, so slow cold starts don't shrink the
+        // "quick press" window and turn the lock-screen timeout into a press
         screenTurnedOnSinceStart = pm.isInteractive && !screenOnAtAlarm
-        screenOnAt = if (pm.isInteractive) playbackStartedAt else 0L
+        screenOnAt = when {
+            !pm.isInteractive -> 0L
+            screenTurnedOnSinceStart && alarmElapsed in 1..playbackStartedAt -> alarmElapsed
+            else -> playbackStartedAt
+        }
         userPresentSinceScreenOn = false
+        userPresentAt = 0L
         screenOffReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (!isAdhanPlaying) return
@@ -810,10 +829,18 @@ class AdhanForegroundService : Service() {
                         screenTurnedOnSinceStart = true
                         userPresentSinceScreenOn = false
                     }
-                    Intent.ACTION_USER_PRESENT -> userPresentSinceScreenOn = true
+                    Intent.ACTION_USER_PRESENT -> {
+                        userPresentSinceScreenOn = true
+                        userPresentAt = now
+                    }
                     Intent.ACTION_SCREEN_OFF -> {
                         val sinceOn = if (screenTurnedOnSinceStart && screenOnAt > 0) now - screenOnAt else null
-                        if (!PowerKeyRule.shouldStop(screenOnAtAlarm, userPresentSinceScreenOn, sinceOn)) {
+                        // With no screen lock (or face unlock skipping the lock
+                        // screen) Android reports "unlocked" on every wake, right
+                        // as the screen lights: that is not a deliberate unlock
+                        val unlocked = userPresentSinceScreenOn &&
+                            PowerKeyRule.isDeliberateUnlock(screenOnAt, userPresentAt)
+                        if (!PowerKeyRule.shouldStop(screenOnAtAlarm, unlocked, sinceOn)) {
                             Log.d(TAG, "Screen timed out (not a power press) - keep playing")
                             return
                         }

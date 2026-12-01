@@ -33,6 +33,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         // Before anything posts a notification that could wake the screen
         val screenOnAtAlarm = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+        val alarmElapsed = android.os.SystemClock.elapsedRealtime()
         val prayerId = intent?.getIntExtra(EXTRA_PRAYER_ID, -1) ?: -1
         val prayerName = intent?.getStringExtra(EXTRA_PRAYER_NAME) ?: ""
         val prayerTime = intent?.getStringExtra(EXTRA_PRAYER_TIME) ?: ""
@@ -214,6 +215,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 putExtra(AdhanForegroundService.EXTRA_ADHAN_PATH, adhanPath)
                 putExtra(AdhanForegroundService.EXTRA_IS_ASSET, isAsset)
                 putExtra(AdhanForegroundService.EXTRA_SCREEN_ON_AT_ALARM, screenOnAtAlarm)
+                putExtra(AdhanForegroundService.EXTRA_ALARM_ELAPSED, alarmElapsed)
             }
             
             try {

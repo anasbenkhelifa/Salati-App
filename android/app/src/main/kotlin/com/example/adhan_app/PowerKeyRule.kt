@@ -14,6 +14,13 @@ object PowerKeyRule {
     /** A deliberate press to silence a self-woken screen comes quickly. */
     const val QUICK_PRESS_MS = 4_000L
 
+    /** An unlock this soon after the screen lit is automatic (no lock / face). */
+    const val AUTO_UNLOCK_MS = 1_000L
+
+    /** USER_PRESENT at [presentAt] after the screen lit at [screenOnAt] (elapsedRealtime). */
+    fun isDeliberateUnlock(screenOnAt: Long, presentAt: Long): Boolean =
+        presentAt > 0 && (screenOnAt <= 0 || presentAt - screenOnAt >= AUTO_UNLOCK_MS)
+
     /**
      * @param screenOnAtAlarm the screen was already on when the alarm fired
      *        (someone is using the phone)
