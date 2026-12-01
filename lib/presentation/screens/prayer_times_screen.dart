@@ -22,6 +22,7 @@ import '../widgets/adhan_selection_sheet.dart';
 import '../widgets/fasting_tracker_sheet.dart';
 import '../widgets/floating_nav_bar.dart';
 import '../widgets/prayer_log_sheet.dart';
+import '../widgets/reliability_banner.dart';
 import '../widgets/second_clock.dart';
 import '../widgets/tap_target.dart';
 import '../widgets/ui_settings.dart';
@@ -476,6 +477,10 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       // Room below the last card so it can scroll clear of the nav bar edge
       padding: const EdgeInsets.only(bottom: 8),
       children: [
+        // Critical adhan-reliability problem (notifications off, app
+        // restricted, missed adhan): opens the reliability check
+        const ReliabilityBanner(),
+
         // Islamic event banner (Ramadan, Eid, etc.)
         if (hijriDate != null) _buildIslamicEventBanner(context, hijriDate),
 

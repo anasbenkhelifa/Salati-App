@@ -18,6 +18,10 @@ import 'package:adhan_app/presentation/widgets/rate_app_sheet.dart';
 import 'package:adhan_app/widgets/update_dialog.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:adhan_app/core/tour/app_tour_service.dart';
+import 'package:adhan_app/data/services/reliability_service.dart';
+import 'package:adhan_app/presentation/screens/reliability_screen.dart';
+import 'package:adhan_app/presentation/widgets/calculation_options_sheets.dart';
+import 'package:adhan_app/presentation/widgets/reliability_banner.dart';
 
 import 'helpers/ui_harness.dart';
 
@@ -330,5 +334,93 @@ void main() {
     await settle(tester);
     expect(find.byType(BottomSheet), findsNothing);
     expect(find.byType(ControlsScreen), findsOneWidget);
+  });
+
+  /// Every issue the check can report, on an aggressive-OEM phone.
+  ReliabilityReport worstCaseReport() {
+    final now = DateTime.now();
+    return ReliabilityReport(
+      manufacturer: 'xiaomi',
+      exactAlarms: false,
+      ignoringBatteryOptimizations: false,
+      blockedChannels: const ['adhan'],
+      standbyBucket: 45,
+      backgroundRestricted: true,
+      lastFiredAt: now.subtract(const Duration(days: 2)),
+      lastPrayerAt: now.subtract(const Duration(hours: 1)),
+      nextPrayerAt: now.add(const Duration(days: 1)),
+      cacheDaysLeft: 3,
+      oemSettingsAvailable: true,
+    );
+  }
+
+  void useReport(ReliabilityReport? report) {
+    final status = ReliabilityStatus.instance..resetForTesting();
+    ReliabilityStatus.checker = () async => report;
+    addTearDown(status.resetForTesting);
+  }
+
+  matrix('Reliability screen with every issue', (tester, lang, size, scale) async {
+    useReport(worstCaseReport());
+    await pumpUi(tester, const ReliabilityScreen(),
+        lang: lang, size: size, textScale: scale, shell: false);
+    await settle(tester);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('reliability_issue_cache')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await settle(tester);
+  });
+
+  matrix('Reliability screen all good / unavailable',
+      (tester, lang, size, scale) async {
+    useReport(const ReliabilityReport(manufacturer: 'google'));
+    await pumpUi(tester, const ReliabilityScreen(),
+        lang: lang, size: size, textScale: scale, shell: false);
+    await settle(tester);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -2000));
+    await settle(tester);
+    useReport(null);
+    await pumpUi(tester, const ReliabilityScreen(),
+        lang: lang, size: size, textScale: scale, shell: false);
+    await settle(tester);
+  });
+
+  matrix('Prayer Times with reliability banner',
+      (tester, lang, size, scale) async {
+    useReport(worstCaseReport());
+    await pumpUi(tester, const PrayerTimesScreen(),
+        lang: lang, size: size, textScale: scale);
+    await settle(tester);
+    expect(find.byType(ReliabilityBanner), findsOneWidget);
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+  });
+
+  matrix('Calculation option sheets', (tester, lang, size, scale) async {
+    for (final open in <void Function(BuildContext)>[
+      HighLatitudeRuleSheet.show,
+      PrayerAdjustmentsSheet.show,
+      HijriDateSettingsSheet.show,
+    ]) {
+      await pumpUi(tester, opener(open),
+          lang: lang, size: size, textScale: scale);
+      await tester.tap(find.text('open'));
+      await settle(tester);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      // Scroll the sheet's list to its end
+      await tester.drag(
+        find
+            .descendant(
+              of: find.byType(BottomSheet),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+        const Offset(0, -2000),
+      );
+      await settle(tester);
+      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      await settle(tester);
+    }
   });
 }
