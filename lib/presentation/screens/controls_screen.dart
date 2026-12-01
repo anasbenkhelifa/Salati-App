@@ -39,6 +39,7 @@ class ControlsScreen extends StatefulWidget {
 
 class _ControlsScreenState extends State<ControlsScreen> {
   bool _maxVolumeOverrideEnabled = false;
+  bool _adhanFadeIn = false;
   bool _preAdhanEnabled = false;
   bool _journalEnabled = true;
   bool _isDisposed = false;
@@ -87,6 +88,7 @@ class _ControlsScreenState extends State<ControlsScreen> {
       setState(() {
         _maxVolumeOverrideEnabled =
             prefs.getBool('max_volume_override') ?? false;
+        _adhanFadeIn = prefs.getBool('adhan_fade_in') ?? false;
         _preAdhanEnabled = prefs.getBool('pre_adhan_enabled') ?? true;
         _journalEnabled = prefs.getBool('prayer_journal_enabled') ?? true;
         _liveNotifMode = prefs.getInt('live_notification_mode') ?? 1;
@@ -273,6 +275,19 @@ class _ControlsScreenState extends State<ControlsScreen> {
                             final prefs = await SharedPreferences.getInstance();
                             await prefs.setBool('max_volume_override', val);
                             AnalyticsService.instance.logMaxVolumeToggled(val);
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Gentle start: the native player fades the adhan in
+                        AppOptionTile.toggle(
+                          icon: Icons.graphic_eq,
+                          title: t(context, 'adhanFadeIn'),
+                          subtitle: t(context, 'adhanFadeInDesc'),
+                          value: _adhanFadeIn,
+                          onChanged: (val) async {
+                            setState(() => _adhanFadeIn = val);
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setBool('adhan_fade_in', val);
                           },
                         ),
                         const SizedBox(height: 12),

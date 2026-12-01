@@ -422,6 +422,8 @@ const Map<String, Map<String, String>> _strings = {
     'tasbihTapHint': 'اضغط للعدّ',
     'tasbihTapLabel': '{phrase}، العدد {n}. اضغط للعدّ',
     'compassNorth': 'ش',
+    'adhanFadeIn': 'بداية هادئة (تدرّج الصوت)',
+    'adhanFadeInDesc': 'يبدأ الأذان بصوت خافت ثم يرتفع تدريجياً خلال ثوانٍ',
   },
   'en': {
     'qibla': 'Qibla',
@@ -841,6 +843,8 @@ const Map<String, Map<String, String>> _strings = {
     'tasbihTapHint': 'Tap to count',
     'tasbihTapLabel': '{phrase}, count {n}. Tap to count',
     'compassNorth': 'N',
+    'adhanFadeIn': 'Gentle start (fade in)',
+    'adhanFadeInDesc': 'The adhan starts softly and rises to full volume over a few seconds',
   },
   'fr': {
     'qibla': 'Qibla',
@@ -1260,6 +1264,8 @@ const Map<String, Map<String, String>> _strings = {
     'tasbihTapHint': 'Touchez pour compter',
     'tasbihTapLabel': '{phrase}, compte {n}. Touchez pour compter',
     'compassNorth': 'N',
+    'adhanFadeIn': 'Démarrage doux (fondu)',
+    'adhanFadeInDesc': 'L\'adhan commence doucement et monte au volume plein en quelques secondes',
   },
 };
 
