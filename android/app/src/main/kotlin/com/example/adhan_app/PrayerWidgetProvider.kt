@@ -55,12 +55,17 @@ internal object WidgetRender {
     const val GOLD = 0xFFF0C97E.toInt()
     const val SOFT_WHITE = 0x99FFFFFF.toInt()
     const val WHITE = 0xFFFFFFFF.toInt()
-    const val GOLD_SOFT = 0xB3F0C97E.toInt()
+    const val GOLD_SOFT = 0xCCF0C97E.toInt()
+    const val DIM_WHITE = 0x4DFFFFFF.toInt()
+    const val MUTED_WHITE = 0xB3FFFFFF.toInt()
 
-    /** Text colour roles, mapped to the lapis palette or to Material You. */
+    /** Colour roles, mapped to the lapis palette or to Material You. */
     enum class Role(val argb: Int, val res: Int) {
         PRIMARY(WHITE, R.color.widget_you_primary),
         SECONDARY(SOFT_WHITE, R.color.widget_you_secondary),
+        MUTED(MUTED_WHITE, R.color.widget_you_secondary),
+        /** Prayers already behind us today */
+        DIM(DIM_WHITE, R.color.widget_you_dim),
         ACCENT(GOLD, R.color.widget_you_accent),
         ACCENT_SOFT(GOLD_SOFT, R.color.widget_you_accent_soft)
     }
@@ -78,6 +83,19 @@ internal object WidgetRender {
         }
     }
 
+    /** Tint an icon (ImageView) the same way. */
+    fun tint(v: RemoteViews, id: Int, role: Role, m: WidgetModel) {
+        if (m.you && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            v.setColor(id, "setColorFilter", role.res)
+        } else {
+            v.setInt(id, "setColorFilter", role.argb)
+        }
+    }
+
+    /** Colour of a prayer's name/time/icon: next lit, past dimmed. */
+    private fun stateRole(isNext: Boolean, past: Boolean, normal: Role) =
+        if (isNext) Role.ACCENT else if (past) Role.DIM else normal
+
     /** Fixed texts of a layout (lapis colours already come from the XML). */
     private fun colorStatic(v: RemoteViews, m: WidgetModel, vararg pairs: Pair<Int, Role>) {
         if (!m.you) return
@@ -89,10 +107,13 @@ internal object WidgetRender {
 
     private val keys = arrayOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
     private val namesAr = arrayOf("الفجر", "الظهر", "العصر", "المغرب", "العشاء")
-    private val emojis = arrayOf("🌅", "☀️", "🌤️", "🌇", "🌙")
+    private val icons = intArrayOf(
+        R.drawable.widget_ic_fajr, R.drawable.widget_ic_dhuhr, R.drawable.widget_ic_asr,
+        R.drawable.widget_ic_maghrib, R.drawable.widget_ic_isha
+    )
 
     fun prayerName(index: Int, lang: String) = if (lang == "ar") namesAr[index] else keys[index]
-    fun emoji(index: Int) = emojis[index]
+    fun icon(index: Int) = icons[index]
     fun tomorrowWord(lang: String) = when (lang) { "ar" -> "غداً"; "fr" -> "Demain"; else -> "Tomorrow" }
     fun sunriseName(lang: String) = when (lang) { "ar" -> "الشروق"; "fr" -> "Lever"; else -> "Sunrise" }
 
@@ -102,7 +123,18 @@ internal object WidgetRender {
         projected -> "Open app to update"
         lang == "ar" -> "الصلاة القادمة"
         lang == "fr" -> "Prochaine prière"
-        else -> "Next Prayer"
+        else -> "Next prayer"
+    }
+
+    private fun todayKey() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
+
+    /**
+     * Prayer [index] (0..4) is already behind us today. After Isha the rows
+     * show tomorrow, where nothing is past.
+     */
+    private fun isPast(m: WidgetModel, index: Int): Boolean {
+        val day = m.day ?: return false
+        return day.dateKey == todayKey() && index < m.nextIndex
     }
 
     fun emptyText(lang: String, hasCache: Boolean) = when {
@@ -124,7 +156,8 @@ internal object WidgetRender {
         views.setOnClickPendingIntent(R.id.widget_root, Compat.openAppPendingIntent(context, 0))
         if (m.you) {
             views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_background_you)
-            views.setInt(R.id.countdown_chrono, "setBackgroundResource", R.drawable.widget_pill_you)
+            tint(views, R.id.widget_art, Role.ACCENT, m)
+            tint(views, R.id.widget_mark, Role.ACCENT, m)
             color(views, R.id.countdown_chrono, Role.ACCENT, m)
         }
         val diff = m.nextEpoch - System.currentTimeMillis()
@@ -196,35 +229,36 @@ internal object WidgetRender {
         return h in 1 until 100
     }
 
-    /** 4x2: next prayer hero + the five prayers (the original widget). */
+    /** 4x2: next prayer hero with the countdown, then the five prayers. */
     fun medium(context: Context, m: WidgetModel): RemoteViews {
         val v = RemoteViews(context.packageName, R.layout.prayer_widget)
         common(context, v, m)
         colorStatic(
             v, m, R.id.next_prayer_label to Role.ACCENT_SOFT, R.id.hijri_date to Role.SECONDARY,
-            R.id.prayer_name to Role.PRIMARY, R.id.prayer_time to Role.ACCENT
+            R.id.prayer_name to Role.PRIMARY, R.id.prayer_time to Role.MUTED
         )
         v.setTextViewText(R.id.hijri_date, hijri(context, m.isArabic))
         val day = m.day
         v.setTextViewText(R.id.next_prayer_label, nextLabel(m.lang, day?.isProjected == true))
         if (day == null) {
-            v.setTextViewText(R.id.prayer_emoji, "🕌")
             v.setTextViewText(R.id.prayer_name, emptyText(m.lang, m.hasCache))
             v.setTextViewText(R.id.prayer_time, "--:--")
             return v
         }
         val colIds = intArrayOf(R.id.col_fajr, R.id.col_dhuhr, R.id.col_asr, R.id.col_maghrib, R.id.col_isha)
+        val iconIds = intArrayOf(R.id.icon_fajr, R.id.icon_dhuhr, R.id.icon_asr, R.id.icon_maghrib, R.id.icon_isha)
         val nameIds = intArrayOf(R.id.name_fajr, R.id.name_dhuhr, R.id.name_asr, R.id.name_maghrib, R.id.name_isha)
         val timeIds = intArrayOf(R.id.time_fajr, R.id.time_dhuhr, R.id.time_asr, R.id.time_maghrib, R.id.time_isha)
         for (i in 0..4) {
             val isNext = i == m.nextIndex
+            val past = isPast(m, i)
             v.setTextViewText(nameIds[i], prayerName(i, m.lang))
             v.setTextViewText(timeIds[i], TimeLabels.format(context, day.labels[i], m.lang, withPeriod = false))
-            color(v, nameIds[i], if (isNext) Role.ACCENT else Role.SECONDARY, m)
-            color(v, timeIds[i], if (isNext) Role.ACCENT else Role.PRIMARY, m)
+            color(v, nameIds[i], stateRole(isNext, past, Role.SECONDARY), m)
+            color(v, timeIds[i], stateRole(isNext, past, Role.PRIMARY), m)
+            tint(v, iconIds[i], stateRole(isNext, past, Role.SECONDARY), m)
             v.setInt(colIds[i], "setBackgroundResource", if (isNext) highlight(m) else 0)
         }
-        v.setTextViewText(R.id.prayer_emoji, emoji(m.nextIndex))
         v.setTextViewText(R.id.prayer_name, prayerName(m.nextIndex, m.lang))
         v.setTextViewText(R.id.prayer_time, TimeLabels.format(context, day.labels[m.nextIndex], m.lang))
         return v
@@ -238,37 +272,45 @@ internal object WidgetRender {
             v, m, R.id.next_prayer_label to Role.ACCENT_SOFT,
             R.id.prayer_name to Role.PRIMARY, R.id.prayer_time to Role.ACCENT
         )
+        if (m.you) {
+            v.setInt(R.id.countdown_chrono, "setBackgroundResource", R.drawable.widget_pill_you)
+            tint(v, R.id.prayer_icon, Role.ACCENT, m)
+        }
         if (compact) {
             // A single row can't fit 4 lines: keep the essentials
-            v.setViewVisibility(R.id.next_prayer_label, View.GONE)
+            v.setViewVisibility(R.id.small_header, View.GONE)
             v.setViewVisibility(R.id.countdown_chrono, View.GONE)
+            v.setTextViewTextSize(R.id.prayer_time, android.util.TypedValue.COMPLEX_UNIT_SP, 18f)
         }
         val day = m.day
         v.setTextViewText(R.id.next_prayer_label, nextLabel(m.lang, day?.isProjected == true))
         if (day == null) {
+            v.setViewVisibility(R.id.prayer_icon, View.GONE)
             v.setTextViewText(R.id.prayer_name, emptyText(m.lang, m.hasCache))
             v.setTextViewText(R.id.prayer_time, "--:--")
             return v
         }
-        v.setTextViewText(R.id.prayer_name, "${emoji(m.nextIndex)} ${prayerName(m.nextIndex, m.lang)}")
+        v.setImageViewResource(R.id.prayer_icon, icon(m.nextIndex))
+        v.setTextViewText(R.id.prayer_name, prayerName(m.nextIndex, m.lang))
         v.setTextViewText(R.id.prayer_time, TimeLabels.format(context, day.labels[m.nextIndex], m.lang))
         return v
     }
 
-    /** 4x3 / 4x4: Hijri + Gregorian dates, countdown, the whole day incl. sunrise. */
+    /** 4x3 / 4x4: dates, next prayer panel with countdown, the whole day incl. sunrise. */
     fun large(context: Context, m: WidgetModel): RemoteViews {
         val v = RemoteViews(context.packageName, R.layout.prayer_widget_large)
         common(context, v, m)
         colorStatic(
             v, m, R.id.hijri_date to Role.ACCENT, R.id.gregorian_date to Role.SECONDARY,
-            R.id.next_prayer_label to Role.ACCENT_SOFT
+            R.id.next_prayer_label to Role.ACCENT_SOFT, R.id.prayer_name to Role.PRIMARY,
+            R.id.prayer_time to Role.MUTED
         )
+        if (m.you) v.setInt(R.id.hero_panel, "setBackgroundResource", R.drawable.widget_panel_you)
         v.setTextViewText(R.id.hijri_date, hijri(context, m.isArabic))
         val day = m.day
         // After Isha the rows are tomorrow's: say so instead of showing them
         // under today's date
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
-        if (day != null && day.dateKey > today) {
+        if (day != null && day.dateKey > todayKey()) {
             val cal = Calendar.getInstance().apply {
                 time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(day.dateKey) ?: time
             }
@@ -276,19 +318,25 @@ internal object WidgetRender {
         } else {
             v.setTextViewText(R.id.gregorian_date, gregorian(m.lang))
         }
-        v.setTextViewText(
-            R.id.next_prayer_label,
-            if (day == null) emptyText(m.lang, m.hasCache)
-            else "${nextLabel(m.lang, day.isProjected)} · ${prayerName(m.nextIndex, m.lang)}"
-        )
+        v.setTextViewText(R.id.next_prayer_label, nextLabel(m.lang, day?.isProjected == true))
+        if (day == null) {
+            v.setTextViewText(R.id.prayer_name, emptyText(m.lang, m.hasCache))
+            v.setTextViewText(R.id.prayer_time, "--:--")
+        } else {
+            v.setTextViewText(R.id.prayer_name, prayerName(m.nextIndex, m.lang))
+            v.setTextViewText(R.id.prayer_time, TimeLabels.format(context, day.labels[m.nextIndex], m.lang))
+        }
         // Rows in display order: Fajr, Sunrise, Dhuhr, Asr, Maghrib, Isha
         val rowIds = intArrayOf(R.id.lrow_fajr, R.id.lrow_sunrise, R.id.lrow_dhuhr, R.id.lrow_asr, R.id.lrow_maghrib, R.id.lrow_isha)
+        val iconIds = intArrayOf(R.id.licon_fajr, R.id.licon_sunrise, R.id.licon_dhuhr, R.id.licon_asr, R.id.licon_maghrib, R.id.licon_isha)
         val nameIds = intArrayOf(R.id.lname_fajr, R.id.lname_sunrise, R.id.lname_dhuhr, R.id.lname_asr, R.id.lname_maghrib, R.id.lname_isha)
         val timeIds = intArrayOf(R.id.ltime_fajr, R.id.ltime_sunrise, R.id.ltime_dhuhr, R.id.ltime_asr, R.id.ltime_maghrib, R.id.ltime_isha)
         val prayerOfRow = intArrayOf(0, -1, 1, 2, 3, 4)
         for (r in rowIds.indices) {
             val p = prayerOfRow[r]
             val isNext = p >= 0 && p == m.nextIndex
+            // Sunrise is behind us once Dhuhr (or later) is next
+            val past = if (p < 0) isPast(m, 1) else isPast(m, p)
             val label = when {
                 day == null -> "--:--"
                 p < 0 -> if (day.sunriseLabel.isNotEmpty()) TimeLabels.format(context, day.sunriseLabel, m.lang) else "--:--"
@@ -296,8 +344,9 @@ internal object WidgetRender {
             }
             v.setTextViewText(nameIds[r], if (p < 0) sunriseName(m.lang) else prayerName(p, m.lang))
             v.setTextViewText(timeIds[r], label)
-            color(v, nameIds[r], if (isNext) Role.ACCENT else Role.SECONDARY, m)
-            color(v, timeIds[r], if (isNext) Role.ACCENT else Role.PRIMARY, m)
+            color(v, nameIds[r], stateRole(isNext, past, Role.SECONDARY), m)
+            color(v, timeIds[r], stateRole(isNext, past, Role.PRIMARY), m)
+            tint(v, iconIds[r], stateRole(isNext, past, Role.SECONDARY), m)
             v.setInt(rowIds[r], "setBackgroundResource", if (isNext) highlight(m) else 0)
         }
         return v

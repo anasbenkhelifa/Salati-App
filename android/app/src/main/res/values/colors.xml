@@ -10,4 +10,5 @@
     <color name="widget_you_accent">#3D5BA9</color>
     <color name="widget_you_accent_soft">#5A74C2</color>
     <color name="widget_you_highlight">#DCE1FF</color>
+    <color name="widget_you_dim">#9946464F</color>
 </resources>

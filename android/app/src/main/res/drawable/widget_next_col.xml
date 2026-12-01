@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Highlight behind the next prayer's column -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="#26F0C97E" />
-    <corners android:radius="10dp" />
-    <stroke
-        android:width="1dp"
-        android:color="#80F0C97E" />
+<!-- The next prayer: soft gold glass with a lit edge -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:angle="270" android:startColor="#33F0C97E" android:endColor="#14F0C97E" />
+    <corners android:radius="14dp" />
+    <stroke android:width="1dp" android:color="#8CF0C97E" />
 </shape>

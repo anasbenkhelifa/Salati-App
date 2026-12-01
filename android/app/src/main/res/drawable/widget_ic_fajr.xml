@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fajr: first light on the horizon under the last stars. White; tinted by the widget per state. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3,18H21" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M7.5,18A4.5,4.5 0,0 1,16.5 18" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M6.5,5.3L7.20,6.80L8.7,7.5L7.20,8.20L6.5,9.7L5.80,8.20L4.3,7.5L5.80,6.80Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M16.5,4.0L16.98,5.02L18.0,5.5L16.98,5.98L16.5,7.0L16.02,5.98L15.0,5.5L16.02,5.02Z" />
+</vector>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Isha: crescent and star. White; tinted by the widget per state. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M10.67,4.51A8,8 0,1 0,18.66,14.79A6.6,6.6 0,0 1,10.67,4.51Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M17.6,5.10L18.34,6.66L19.90,7.4L18.34,8.14L17.6,9.70L16.86,8.14L15.30,7.4L16.86,6.66Z" />
+</vector>
