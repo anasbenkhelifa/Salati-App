@@ -116,7 +116,30 @@ class PlaceSearchService {
         )
         .toList();
 
-    debugPrint('[PlaceSearchService] Found ${results.length} results');
-    return results;
+    final unique = dedupePlaces(results);
+    debugPrint('[PlaceSearchService] Found ${unique.length} results');
+    return unique;
+  }
+
+  /// Nominatim often returns one town several times (its boundary, its
+  /// centre node, its administrative area), which the picker showed as
+  /// identical rows ("Paris, France" ×3). Keep the first (most relevant) of
+  /// results with the same name and country that lie within ~50 km of it.
+  @visibleForTesting
+  static List<PlaceResult> dedupePlaces(List<PlaceResult> places) {
+    const maxDegrees = 0.5;
+    String norm(String s) => s.trim().toLowerCase();
+    final kept = <PlaceResult>[];
+    for (final p in places) {
+      final duplicate = kept.any(
+        (k) =>
+            norm(k.cityName) == norm(p.cityName) &&
+            norm(k.countryName) == norm(p.countryName) &&
+            (k.lat - p.lat).abs() < maxDegrees &&
+            (k.lng - p.lng).abs() < maxDegrees,
+      );
+      if (!duplicate) kept.add(p);
+    }
+    return kept;
   }
 }
