@@ -235,8 +235,11 @@ class _HomeScreenState extends State<HomeScreen>
               child: Column(
                 children: [
                   header,
+                  // 120dp, not 180: with the date chip on its own line
+                  // (small phone, large text) a 180dp clock pushed the
+                  // dashboard below the fold.
                   if (constraints.maxHeight >= 300)
-                    SizedBox(height: 180, child: clockFace)
+                    SizedBox(height: 120, child: clockFace)
                   else
                     const SizedBox(height: 12),
                   dashboard,
