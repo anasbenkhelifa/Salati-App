@@ -26,10 +26,12 @@ class AnalyticsService {
 
   static const String usageDataKey = 'usage_data_enabled';
 
-  /// Whether the user allows anonymous usage statistics + crash reports.
+  /// Whether the user allows usage statistics + crash reports. Opt-in:
+  /// off until the user switches it on (collection is also disabled in the
+  /// manifest, so nothing is sent before this preference is applied).
   static Future<bool> isUsageDataEnabled() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(usageDataKey) ?? true;
+    return prefs.getBool(usageDataKey) ?? false;
   }
 
   /// Persist and apply the user's choice to Analytics and Crashlytics.
@@ -149,11 +151,12 @@ class AnalyticsService {
   // ── Location ───────────────────────────────────────────────────
 
   Future<void> logLocationSet(String city, String country) async {
+    // Country only: the city, tied to a prayer app's install id, would be
+    // data about a person's religious practice.
     await _analytics?.logEvent(name: 'location_set', parameters: {
-      'city': city,
       'country': country,
     });
-    debugPrint('[Analytics] location_set: $city, $country');
+    debugPrint('[Analytics] location_set: $country');
   }
 
   // ── Calculation Method ─────────────────────────────────────────

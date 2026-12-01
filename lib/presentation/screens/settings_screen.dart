@@ -33,7 +33,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isAdhanTesting = false;
   int _selectedPrayerIndex = 0; // 0=Fajr, 1=Dhuhr, 2=Asr, 3=Maghrib, 4=Isha
   String _appVersion = '';
-  bool _usageDataEnabled = true;
+  bool _usageDataEnabled = false;
 
   @override
   void initState() {
