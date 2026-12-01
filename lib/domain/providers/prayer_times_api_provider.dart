@@ -132,6 +132,9 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     
     _midnightTimer = Timer(durationToMidnight, () {
       debugPrint('[PrayerTimesApiProvider] Midnight Timer fired!');
+      // Always re-arm: the check below returns early (setup not finished,
+      // or fired early after a timezone change) without scheduling another
+      _setupMidnightTimer();
       _checkMidnightAndRefresh();
     });
   }
@@ -764,6 +767,9 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     }
     _isRefreshingLocation = true;
     debugPrint('[PrayerTimesApiProvider] Manual location refresh requested...');
+    // First-run setup that failed (GPS timeout…) and is completed by Retry:
+    // NotificationManager skipped its start then and must start now.
+    final wasSetUp = await _cacheService.isSetupDone();
 
     final previousState = _state;
     _state = PrayerDataState.loading;
@@ -906,6 +912,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       // until the next midnight refresh)
       await _cacheMultiDayPrayerTimes(position.latitude, position.longitude);
       AdhanAlarmService.scheduleAllAlarms();
+      if (!wasSetUp) await NotificationManager.instance?.refreshFromCache();
 
       // Update Qibla provider
       if (qiblaResponse is QiblaResponse) {

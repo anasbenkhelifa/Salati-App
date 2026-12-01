@@ -479,8 +479,13 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
     if (mounted) _showNotice(t(context, 'appliedToAllPrayers'));
   }
 
+  /// Bumped by every preview request: a load interrupted by a newer tap
+  /// must neither show an error nor clear the newer preview's state.
+  int _previewSeq = 0;
+
   Future<void> _togglePlayPreview(AdhanOption adhan) async {
     HapticFeedback.lightImpact();
+    final seq = ++_previewSeq;
 
     // If already playing this adhan, stop it
     if (_playingAdhanId == adhan.id) {
@@ -500,14 +505,15 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
         await _audioPlayer.setFilePath(adhan.filePath);
       }
 
-      if (!mounted) return;
+      if (!mounted || seq != _previewSeq) return;
       setState(() => _playingAdhanId = adhan.id);
 
       // Completion is handled by the subscription set up in initState
       _audioPlayer.play();
     } catch (e) {
       debugPrint('[AdhanSelectionSheet] Preview failed: $e');
-      if (!mounted) return;
+      // Interrupted by a newer tap (stop() aborts the load): not an error
+      if (!mounted || seq != _previewSeq) return;
       setState(() => _playingAdhanId = null);
       _showNotice(t(context, 'couldNotPlay'), isError: true);
     }
@@ -585,6 +591,12 @@ class _AdhanSelectionSheetState extends State<AdhanSelectionSheet> {
     );
 
     if (confirmed == true) {
+      // Don't leave the deleted adhan playing with no stop button
+      if (_playingAdhanId == adhan.id) {
+        _previewSeq++;
+        await _audioPlayer.stop();
+        if (mounted) setState(() => _playingAdhanId = null);
+      }
       await _service.deleteCustomAdhan(adhan.id);
       widget.onChanged?.call();
       if (mounted) _showNotice(t(context, 'adhanDeleted'));

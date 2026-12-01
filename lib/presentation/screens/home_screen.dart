@@ -724,37 +724,9 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
-  /// GPS-less onboarding: pick a city from the search sheet instead of
-  /// granting location permission. Completes first-run setup fully.
+  /// GPS-less onboarding: pick a city instead of granting location.
   Future<void> _pickCityManually(BuildContext context) async {
-    final result = await LocationPickerSheet.show(context);
-    if (result == null || !mounted) return;
-
-    // Resolve both-language names so the location follows the app language
-    final bilingual = await BilingualLocationService().getLocationNames(
-      result.lat,
-      result.lng,
-    );
-
-    await _prayerProvider.setManualLocation(
-      lat: result.lat,
-      lng: result.lng,
-      cityAr: (bilingual != null && bilingual.cityAr.isNotEmpty)
-          ? bilingual.cityAr
-          : result.cityName,
-      cityEn: (bilingual != null && bilingual.cityEn.isNotEmpty)
-          ? bilingual.cityEn
-          : result.cityName,
-      countryAr: (bilingual != null && bilingual.countryAr.isNotEmpty)
-          ? bilingual.countryAr
-          : result.countryName,
-      countryEn: (bilingual != null && bilingual.countryEn.isNotEmpty)
-          ? bilingual.countryEn
-          : result.countryName,
-      isoCountryCode: result.isoCountryCode.isNotEmpty
-          ? result.isoCountryCode
-          : (bilingual?.isoCountryCode ?? ''),
-    );
+    await pickCityAndSetLocation(context);
     if (mounted) setState(() {});
   }
 

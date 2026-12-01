@@ -38,6 +38,12 @@ class HijriDateProvider extends ChangeNotifier {
   static DateTime Function() now = DateTime.now;
 
   HijriDate? get hijriDate => _hijriDate;
+
+  /// Today's Hijri date with the day changing at MIDNIGHT, whatever the
+  /// Maghrib setting. "Tonight" events (Laylat al-Qadr on the 26th → the
+  /// 27th night) are defined against this date.
+  HijriDate? get calendarDayHijriDate => _calendarDayDate ?? _hijriDate;
+  HijriDate? _calendarDayDate;
   bool get isLoading => _isLoading;
   String? get error => _error;
   int get offset => _offset;
@@ -76,6 +82,11 @@ class HijriDateProvider extends ChangeNotifier {
     final m = schedule.times[PrayerSchedule.maghrib];
     return _day(m) == _day(n) ? m : null;
   }
+
+  /// The Gregorian day whose Hijri date is shown now (the next day after
+  /// Maghrib when the Maghrib day change is on). Calendar sheets use it so
+  /// they agree with the date on Home.
+  DateTime get effectiveToday => _effectiveDay(now());
 
   /// The Gregorian day whose Hijri date should be shown at [n].
   DateTime _effectiveDay(DateTime n) {
@@ -120,6 +131,10 @@ class HijriDateProvider extends ChangeNotifier {
 
     try {
       final date = await _service.getAdjustedHijriDate(today);
+      final midnightDay = _day(now());
+      _calendarDayDate = midnightDay == today
+          ? date
+          : await _service.getAdjustedHijriDate(midnightDay);
       _offset = await _service.getHijriOffset();
       if (date != null) {
         _hijriDate = date;

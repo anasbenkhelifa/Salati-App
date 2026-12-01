@@ -5,6 +5,8 @@ import '../../core/localization/strings.dart';
 import '../../core/localization/app_locale_provider.dart';
 import '../../data/models/place_result.dart';
 import '../../data/services/place_search_service.dart';
+import '../../domain/providers/prayer_times_api_provider.dart';
+import '../../data/services/bilingual_location_service.dart';
 import 'app_sheet.dart';
 
 /// Modal bottom sheet for searching and selecting a location
@@ -52,6 +54,8 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
   /// Incremented per search; responses from an older search are dropped so
   /// a slow earlier request can't overwrite newer results.
   int _searchSeq = 0;
+  /// Query of the last completed search (null before any).
+  String? _searchedQuery;
 
   void _onSearchChanged(String query, bool isArabic) {
     _debounceTimer?.cancel();
@@ -95,6 +99,7 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
       _results = results;
       _isLoading = false;
       _hasError = hasError;
+      _searchedQuery = query.trim();
       if (_selectedPlace != null && !_results.contains(_selectedPlace)) {
         _selectedPlace = null;
       }
@@ -236,7 +241,12 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
       );
     }
 
-    if (_results.isEmpty && hasQuery && !_isLoading) {
+    // "No results" only for a finished search of what's in the field — not
+    // while the typing debounce is still waiting to search
+    if (_results.isEmpty &&
+        hasQuery &&
+        !_isLoading &&
+        _searchedQuery == _searchController.text.trim()) {
       return _buildEmptyState(
         icon: Icons.search_off_rounded,
         message: t(context, 'noResults'),
@@ -357,4 +367,38 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
       ),
     );
   }
+}
+
+/// GPS-less onboarding: pick a city from the search sheet instead of
+/// granting location permission. Completes first-run setup fully.
+Future<bool> pickCityAndSetLocation(BuildContext context) async {
+  final result = await LocationPickerSheet.show(context);
+  if (result == null || !context.mounted) return false;
+
+  // Resolve both-language names so the location follows the app language
+  final bilingual = await BilingualLocationService().getLocationNames(
+    result.lat,
+    result.lng,
+  );
+
+  await PrayerTimesApiProvider.instance.setManualLocation(
+    lat: result.lat,
+    lng: result.lng,
+    cityAr: (bilingual != null && bilingual.cityAr.isNotEmpty)
+        ? bilingual.cityAr
+        : result.cityName,
+    cityEn: (bilingual != null && bilingual.cityEn.isNotEmpty)
+        ? bilingual.cityEn
+        : result.cityName,
+    countryAr: (bilingual != null && bilingual.countryAr.isNotEmpty)
+        ? bilingual.countryAr
+        : result.countryName,
+    countryEn: (bilingual != null && bilingual.countryEn.isNotEmpty)
+        ? bilingual.countryEn
+        : result.countryName,
+    isoCountryCode: result.isoCountryCode.isNotEmpty
+        ? result.isoCountryCode
+        : (bilingual?.isoCountryCode ?? ''),
+  );
+  return true;
 }

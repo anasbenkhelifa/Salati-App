@@ -144,7 +144,6 @@ class _ControlsScreenState extends State<ControlsScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const SheetHandle(),
             SheetHeader(
               icon: Icons.watch_outlined,
               title: t(sheetContext, 'watchTipsTitle'),

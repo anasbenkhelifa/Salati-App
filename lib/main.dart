@@ -23,6 +23,8 @@ import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'firebase_options.dart';
 import 'data/services/analytics_service.dart';
 import 'data/services/push_notification_service.dart';
+import 'services/update_service.dart';
+import 'presentation/widgets/ui_settings.dart';
 
 /// Headless entry point started by the native background job
 /// (BackgroundRefreshJob.kt) when the app hasn't been opened for a long time
@@ -91,6 +93,11 @@ void main() async {
 
     // Register the device for push notifications (FCM) — non-blocking.
     PushNotificationService.instance.initialize();
+
+    // Remote feature flags (feature_journal…) apply to every install, not
+    // only sideloaded ones that run the update check. Non-blocking; screens
+    // re-read the flags when it lands.
+    UpdateService.ensureFetched().then((_) => UiSettings.notifyChanged());
   }
 
   // Initialize date formatting and theme in parallel

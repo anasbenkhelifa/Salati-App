@@ -8,6 +8,7 @@ import '../../core/theme/app_motion.dart';
 import '../../core/localization/strings.dart';
 import '../../core/localization/western_digits.dart';
 import '../../core/localization/app_locale_provider.dart';
+import '../../domain/providers/hijri_date_provider.dart';
 import 'app_sheet.dart';
 import 'tap_target.dart';
 
@@ -48,7 +49,10 @@ class _FastingTrackerSheetState extends State<FastingTrackerSheet> {
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     final offset = prefs.getInt('hijri_offset') ?? 0;
-    final adjusted = DateTime.now().add(Duration(days: offset));
+    // Calendar days, not 24 h steps (DST); Maghrib day change like Home
+    final shownDay = HijriDateProvider.instance.effectiveToday;
+    final adjusted =
+        DateTime(shownDay.year, shownDay.month, shownDay.day + offset);
     final h = HijriCalendar.fromDate(adjusted);
 
     // Track the current Hijri year's Ramadan (even when opened outside it)

@@ -271,7 +271,11 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
           excludeFromSemantics: true,
           child: PressableScale(
             key: TourKeyRegistry.instance.journalIconKey,
-            onTap: () => PrayerLogSheet.show(context),
+            onTap: () async {
+              await PrayerLogSheet.show(context);
+              // Dots changed in the journal → refresh the card checks
+              await _loadPrayerLog();
+            },
             child: Container(
               width: 40,
               height: 40,
@@ -422,6 +426,16 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
           style: _secondaryButtonStyle,
           child: Text(t(context, 'openSettings')),
         ),
+        TextButton(
+          onPressed: () async {
+            await pickCityAndSetLocation(context);
+            if (mounted) setState(() {});
+          },
+          child: Text(
+            t(context, 'chooseCityManually'),
+            style: TextStyle(color: AppTheme.currentActiveGlow),
+          ),
+        ),
       ],
     );
   }
@@ -445,6 +459,16 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
           style: _secondaryButtonStyle,
           child: Text(t(context, 'retry')),
         ),
+        TextButton(
+          onPressed: () async {
+            await pickCityAndSetLocation(context);
+            if (mounted) setState(() {});
+          },
+          child: Text(
+            t(context, 'chooseCityManually'),
+            style: TextStyle(color: AppTheme.currentActiveGlow),
+          ),
+        ),
       ],
     );
   }
@@ -464,6 +488,16 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
           },
           style: _primaryButtonStyle,
           child: Text(t(context, 'retry')),
+        ),
+        TextButton(
+          onPressed: () async {
+            await pickCityAndSetLocation(context);
+            if (mounted) setState(() {});
+          },
+          child: Text(
+            t(context, 'chooseCityManually'),
+            style: TextStyle(color: AppTheme.currentActiveGlow),
+          ),
         ),
       ],
     );
@@ -537,7 +571,11 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   Widget _buildIslamicEventBanner(BuildContext context, HijriDate hijriDate) {
     final isRamadan = IslamicEventService.isRamadan(hijriDate);
     final isEid = IslamicEventService.isEid(hijriDate);
-    final currentEvent = IslamicEventService.getCurrentEvent(hijriDate);
+    // Events are matched on the midnight-based date: with the Maghrib day
+    // change on, the shown date is already "tomorrow" after Maghrib, which
+    // would move "Laylat al-Qadr is tonight" to the wrong night
+    final currentEvent = IslamicEventService.getCurrentEvent(
+        _hijriProvider.calendarDayHijriDate ?? hijriDate);
 
     // No banner if no special day
     if (!isRamadan && !isEid && currentEvent == null) {
@@ -1163,10 +1201,19 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     if (response == null) return const SizedBox();
 
     final timings = response.timings;
-    final timeStr = formatPrayerClock(
-      context,
-      hhmm: _getTimeByIndex(timings, index),
-    );
+    // The highlighted card shows the occurrence the countdown targets: after
+    // Isha that is TOMORROW's Fajr (and at high latitudes, after midnight,
+    // yesterday's Isha), not today's listed time.
+    final next = isNext ? _provider.schedule?.next(DateTime.now()) : null;
+    final timeStr = next != null && next.index == index
+        ? formatPrayerClock(
+            context,
+            time: _provider.locationWallClock(next.time),
+          )
+        : formatPrayerClock(
+            context,
+            hhmm: _getTimeByIndex(timings, index),
+          );
     final name = getPrayerName(context, index);
 
     // Suhoor/Iftar label during Ramadan

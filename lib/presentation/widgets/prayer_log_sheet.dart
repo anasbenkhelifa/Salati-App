@@ -7,6 +7,7 @@ import '../../core/localization/strings.dart';
 import '../../core/localization/western_digits.dart';
 import '../../core/localization/app_locale_provider.dart';
 import '../../data/services/prayer_log_service.dart';
+import '../../data/services/notification_service.dart';
 import 'app_sheet.dart';
 import 'crescent_loader.dart';
 import 'qada_sheet.dart';
@@ -74,11 +75,19 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
     if (week == null) return;
     // A prayer that hasn't arrived yet can't be marked
     if (dayIndex == 6 && _futureToday.contains(prayerKey)) return;
-    final date = DateTime.now().subtract(Duration(days: 6 - dayIndex));
+    final n = DateTime.now();
+    final date = DateTime(n.year, n.month, n.day - (6 - dayIndex)); // DST-safe
     final newValue = !(week[dayIndex][prayerKey] ?? false);
     HapticFeedback.selectionClick();
     setState(() => week[dayIndex][prayerKey] = newValue);
     await PrayerLogService.instance.setPrayed(date, prayerKey, newValue);
+    // Checked here: its "Did you pray?" nudge is no longer needed
+    if (newValue) {
+      final index = PrayerLogService.prayerKeys.indexOf(prayerKey);
+      if (index >= 0) {
+        NotificationService().cancelPrayedReminder(index, day: date);
+      }
+    }
     // Streak / totals may have changed
     final streak = await PrayerLogService.instance.currentStreak();
     final now = DateTime.now();
@@ -393,7 +402,8 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
   ) {
     final glow = AppTheme.currentActiveGlow;
     final isToday = index == 6;
-    final date = DateTime.now().subtract(Duration(days: 6 - index));
+    final n = DateTime.now();
+    final date = DateTime(n.year, n.month, n.day - (6 - index)); // DST-safe
     final label = westernDigits(DateFormat.E(lang).format(date));
     final fullDay = DateFormat.EEEE(lang).format(date);
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:home_widget/home_widget.dart';
 import '../../data/services/adhan_alarm_service.dart';
+import '../../data/services/notification_service.dart';
 import '../../data/services/analytics_service.dart';
 
 /// Controller for app-wide locale management
@@ -82,6 +83,9 @@ class AppLocaleController extends ChangeNotifier {
       );
       // Every widget size and the countdown notification follow the language
       await AdhanAlarmService.scheduleAllAlarms();
+      // Scheduled notifications carry their text: re-create them too
+      await NotificationService().syncKahfReminder();
+      await NotificationService().syncPrayedReminders();
       debugPrint('[AppLocaleController] Widget update triggered');
     } catch (e) {
       debugPrint('[AppLocaleController] Error saving language: $e');

@@ -568,7 +568,7 @@ class _QiblaScreenState extends State<QiblaScreen>
           Positioned(
             top: 38,
             child: Text(
-              'N',
+              t(context, 'compassNorth'),
               style: TextStyle(
                 color: AppTheme.currentCompassNorth,
                 fontSize: 16,

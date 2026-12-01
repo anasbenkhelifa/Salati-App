@@ -8,6 +8,7 @@ import '../../core/theme/app_motion.dart';
 import '../../core/localization/strings.dart';
 import '../../core/localization/western_digits.dart';
 import '../../core/localization/app_locale_provider.dart';
+import '../../domain/providers/hijri_date_provider.dart';
 import 'app_sheet.dart';
 import 'tap_target.dart';
 
@@ -77,7 +78,9 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
   }
 
   void _computeToday() {
-    final adjusted = DateTime.now().add(Duration(days: _offsetDays));
+    // Calendar days, not 24 h steps (DST); Maghrib day change like Home
+    final today = HijriDateProvider.instance.effectiveToday;
+    final adjusted = DateTime(today.year, today.month, today.day + _offsetDays);
     final h = HijriCalendar.fromDate(adjusted);
     _todayYear = h.hYear;
     _todayMonth = h.hMonth;
@@ -85,8 +88,10 @@ class _HijriCalendarSheetState extends State<HijriCalendarSheet> {
   }
 
   /// Gregorian day a Hijri date falls on, honoring the user's offset.
-  DateTime _gregorianFor(int y, int m, int d) =>
-      _converter.hijriToGregorian(y, m, d).subtract(Duration(days: _offsetDays));
+  DateTime _gregorianFor(int y, int m, int d) {
+    final g = _converter.hijriToGregorian(y, m, d);
+    return DateTime(g.year, g.month, g.day - _offsetDays);
+  }
 
   int _daysInMonth(int y, int m) => _converter.getDaysInMonth(y, m);
 

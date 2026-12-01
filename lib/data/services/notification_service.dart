@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
+import '../../services/update_service.dart';
 import 'prayer_schedule.dart';
 import 'prayer_times_api_service.dart';
 
@@ -322,9 +323,13 @@ class NotificationService {
 
       // Next Friday 09:00 local; repeats weekly via dayOfWeekAndTime
       final now = tz.TZDateTime.now(location);
+      // Step by calendar day: adding 24 h across a DST change would land on
+      // 08:00/10:00, and the weekly repeat keeps that wrong hour
+      var k = 0;
       var next = tz.TZDateTime(location, now.year, now.month, now.day, 9);
       while (next.weekday != DateTime.friday || !next.isAfter(now)) {
-        next = next.add(const Duration(days: 1));
+        k++;
+        next = tz.TZDateTime(location, now.year, now.month, now.day + k, 9);
       }
 
       final lang = prefs.getString('app_language') ?? 'ar';
@@ -409,9 +414,10 @@ class NotificationService {
     return tz.UTC;
   }
 
-  /// Cancel the "did you pray X?" reminder for today's prayer [index].
-  Future<void> cancelPrayedReminder(int index) async {
-    await _notifications.cancel(_prayedReminderId(DateTime.now(), index));
+  /// Cancel the "did you pray X?" reminder for prayer [index] of [day]
+  /// (default today) — e.g. once it is checked in the journal.
+  Future<void> cancelPrayedReminder(int index, {DateTime? day}) async {
+    await _notifications.cancel(_prayedReminderId(day ?? DateTime.now(), index));
   }
 
   /// (Re)schedule the journal notifications:
@@ -423,7 +429,9 @@ class NotificationService {
     try {
       if (!_isInitialized) await initializePluginOnly();
       final prefs = await SharedPreferences.getInstance();
-      final enabled = prefs.getBool('prayer_journal_enabled') ?? true;
+      // Local switch AND the remote kill-switch (no nudges to a hidden journal)
+      final enabled = (prefs.getBool('prayer_journal_enabled') ?? true) &&
+          UpdateService.isFeatureEnabled('journal');
 
       // Clear all journal notifications first
       for (int d = 0; d < 2; d++) {
@@ -449,7 +457,11 @@ class NotificationService {
         // The cache is keyed by the DEVICE's calendar date (same as the
         // provider that writes it).
         final deviceNow = DateTime.now();
-        for (int dayOffset = 0; dayOffset < 2; dayOffset++) {
+        // Tomorrow, today, then yesterday: yesterday's Isha reminder can still
+        // be ahead after midnight (late Isha at high latitudes). Yesterday
+        // and tomorrow share an id slot, so yesterday's pending one wins;
+        // tomorrow's is rescheduled at the next sync, long before it's due.
+        for (final dayOffset in const [1, 0, -1]) {
           final day = DateTime(
               deviceNow.year, deviceNow.month, deviceNow.day + dayOffset);
           final dateKey =
@@ -464,9 +476,9 @@ class NotificationService {
             );
           } catch (_) {}
 
-          // Skip prayers already marked today
+          // Skip prayers already marked (today / yesterday)
           Map<String, dynamic> log = {};
-          if (dayOffset == 0) {
+          if (dayOffset <= 0) {
             final logRaw = prefs.getString('prayer_log_$dateKey');
             if (logRaw != null) {
               try {
@@ -532,9 +544,12 @@ class NotificationService {
       }
 
       tz.TZDateTime nextAt(bool Function(tz.TZDateTime) match, int hour) {
+        // Calendar days, not 24 h steps (DST would shift the hour)
+        var k = 0;
         var d = tz.TZDateTime(location, now.year, now.month, now.day, hour);
         while (!match(d) || !d.isAfter(now)) {
-          d = d.add(const Duration(days: 1));
+          k++;
+          d = tz.TZDateTime(location, now.year, now.month, now.day + k, hour);
         }
         return d;
       }

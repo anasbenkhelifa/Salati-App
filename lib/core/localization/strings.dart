@@ -421,6 +421,7 @@ const Map<String, Map<String, String>> _strings = {
     'tasbihReset': 'إعادة',
     'tasbihTapHint': 'اضغط للعدّ',
     'tasbihTapLabel': '{phrase}، العدد {n}. اضغط للعدّ',
+    'compassNorth': 'ش',
   },
   'en': {
     'qibla': 'Qibla',
@@ -839,6 +840,7 @@ const Map<String, Map<String, String>> _strings = {
     'tasbihReset': 'Reset',
     'tasbihTapHint': 'Tap to count',
     'tasbihTapLabel': '{phrase}, count {n}. Tap to count',
+    'compassNorth': 'N',
   },
   'fr': {
     'qibla': 'Qibla',
@@ -1257,6 +1259,7 @@ const Map<String, Map<String, String>> _strings = {
     'tasbihReset': 'Remettre à zéro',
     'tasbihTapHint': 'Touchez pour compter',
     'tasbihTapLabel': '{phrase}, compte {n}. Touchez pour compter',
+    'compassNorth': 'N',
   },
 };
 
