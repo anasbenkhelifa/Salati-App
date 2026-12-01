@@ -56,6 +56,8 @@ class AdhanForegroundService : Service() {
         const val EXTRA_OCCURRENCE_KEY = "occurrence_key"
         const val EXTRA_ADHAN_PATH = "adhan_path"
         const val EXTRA_IS_ASSET = "is_asset"
+        /** Whether the screen was on when the alarm fired (see PowerKeyRule). */
+        const val EXTRA_SCREEN_ON_AT_ALARM = "screen_on_at_alarm"
         
         // Grace window: 30 minutes after prayer
         const val GRACE_WINDOW_MINUTES = 30
@@ -177,8 +179,11 @@ class AdhanForegroundService : Service() {
     // Power-button heuristic state
     private var playbackStartedAt = 0L
     private var screenOnAt = 0L
-    private var screenWokeItself = false
     private var userPresentSinceScreenOn = false
+    /** Screen state when the alarm fired (set from the start intent). */
+    private var screenOnAtAlarm = false
+    /** The screen turned on during this adhan (else SCREEN_OFF can't be a timeout). */
+    private var screenTurnedOnSinceStart = false
     
     // Prayer names
     private val prayerNamesEn = arrayOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
@@ -252,6 +257,11 @@ class AdhanForegroundService : Service() {
                 val occurrenceKey = intent.getStringExtra(EXTRA_OCCURRENCE_KEY) ?: ""
                 val adhanPath = intent.getStringExtra(EXTRA_ADHAN_PATH) ?: "assets/audio/adhan.mp3"
                 val isAsset = intent.getBooleanExtra(EXTRA_IS_ASSET, true)
+                screenOnAtAlarm = if (intent.hasExtra(EXTRA_SCREEN_ON_AT_ALARM)) {
+                    intent.getBooleanExtra(EXTRA_SCREEN_ON_AT_ALARM, false)
+                } else {
+                    (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+                }
                 startAdhanPlayback(prayerName, prayerTime, isArabic, occurrenceKey, adhanPath, isAsset)
 
                 if (isLiveNotificationEnabled()) {
@@ -781,13 +791,14 @@ class AdhanForegroundService : Service() {
         initMediaSession()
         
         // Power-button stop. SCREEN_OFF alone can't tell a power press from a
-        // timeout, so ignore the one case that used to cut adhans short: the
-        // screen woke by itself as the adhan started (wake-on-notification)
-        // and then timed out without the user unlocking.
+        // timeout: PowerKeyRule decides, from whether the screen was on when
+        // the alarm fired (the receiver records it, before the notification
+        // can wake the screen) and how soon the screen went off again.
         playbackStartedAt = android.os.SystemClock.elapsedRealtime()
         val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        // Lit by the notification before playback began: count from now
+        screenTurnedOnSinceStart = pm.isInteractive && !screenOnAtAlarm
         screenOnAt = if (pm.isInteractive) playbackStartedAt else 0L
-        screenWokeItself = false
         userPresentSinceScreenOn = false
         screenOffReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -796,16 +807,14 @@ class AdhanForegroundService : Service() {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_ON -> {
                         screenOnAt = now
+                        screenTurnedOnSinceStart = true
                         userPresentSinceScreenOn = false
-                        // Faster than a human reaction to the adhan → the
-                        // notification woke the screen, not the user
-                        screenWokeItself = now - playbackStartedAt < 1500
                     }
                     Intent.ACTION_USER_PRESENT -> userPresentSinceScreenOn = true
                     Intent.ACTION_SCREEN_OFF -> {
-                        if (screenWokeItself && !userPresentSinceScreenOn) {
-                            Log.d(TAG, "Screen timed out after self-wake - keep playing")
-                            screenWokeItself = false
+                        val sinceOn = if (screenTurnedOnSinceStart && screenOnAt > 0) now - screenOnAt else null
+                        if (!PowerKeyRule.shouldStop(screenOnAtAlarm, userPresentSinceScreenOn, sinceOn)) {
+                            Log.d(TAG, "Screen timed out (not a power press) - keep playing")
                             return
                         }
                         Log.d(TAG, "Screen off (power button) - stopping Adhan")

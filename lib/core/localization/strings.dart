@@ -424,6 +424,8 @@ const Map<String, Map<String, String>> _strings = {
     'compassNorth': 'ش',
     'adhanFadeIn': 'بداية هادئة (تدرّج الصوت)',
     'adhanFadeInDesc': 'يبدأ الأذان بصوت خافت ثم يرتفع تدريجياً خلال ثوانٍ',
+    'alarmClockMode': 'دقة المنبّه (الأكثر موثوقية)',
+    'alarmClockModeDesc': 'يعامل أندرويد الأذان كمنبّه فلا يؤخّره أبداً. قد تظهر أيقونة المنبّه في شريط الحالة.',
   },
   'en': {
     'qibla': 'Qibla',
@@ -845,6 +847,8 @@ const Map<String, Map<String, String>> _strings = {
     'compassNorth': 'N',
     'adhanFadeIn': 'Gentle start (fade in)',
     'adhanFadeInDesc': 'The adhan starts softly and rises to full volume over a few seconds',
+    'alarmClockMode': 'Alarm-clock precision',
+    'alarmClockModeDesc': 'Android treats the adhan like an alarm clock and never delays it. An alarm icon may show in the status bar.',
   },
   'fr': {
     'qibla': 'Qibla',
@@ -1266,6 +1270,8 @@ const Map<String, Map<String, String>> _strings = {
     'compassNorth': 'N',
     'adhanFadeIn': 'Démarrage doux (fondu)',
     'adhanFadeInDesc': 'L\'adhan commence doucement et monte au volume plein en quelques secondes',
+    'alarmClockMode': 'Précision réveil',
+    'alarmClockModeDesc': 'Android traite l\'adhan comme un réveil et ne le retarde jamais. Une icône d\'alarme peut apparaître dans la barre d\'état.',
   },
 };
 

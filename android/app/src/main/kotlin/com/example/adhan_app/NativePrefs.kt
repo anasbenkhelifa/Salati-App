@@ -95,6 +95,7 @@ object NativePrefs {
             wanted += "flutter.live_update_enabled"
             wanted += "flutter.live_update_minutes"
             wanted += "flutter.widget_material_you"
+            wanted += "flutter.adhan_alarm_clock"
 
             val editor = dst.edit().clear()
             for ((key, value) in src.all) {

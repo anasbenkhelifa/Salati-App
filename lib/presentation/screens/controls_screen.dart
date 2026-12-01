@@ -51,6 +51,7 @@ class _ControlsScreenState extends State<ControlsScreen> {
   bool _supportsLiveUpdates = false;
   bool _widgetMaterialYou = false;
   bool _showSunrise = true;
+  bool _alarmClockMode = true;
   bool _showNightTimes = true;
   bool _supportsMaterialYou = false;
 
@@ -95,6 +96,7 @@ class _ControlsScreenState extends State<ControlsScreen> {
         _liveUpdateEnabled = prefs.getBool('live_update_enabled') ?? false;
         _widgetMaterialYou = prefs.getBool('widget_material_you') ?? false;
         _showSunrise = prefs.getBool('show_sunrise') ?? true;
+        _alarmClockMode = prefs.getBool('adhan_alarm_clock') ?? true;
         _showNightTimes = prefs.getBool('show_night_times') ?? true;
       });
     }
@@ -288,6 +290,22 @@ class _ControlsScreenState extends State<ControlsScreen> {
                             setState(() => _adhanFadeIn = val);
                             final prefs = await SharedPreferences.getInstance();
                             await prefs.setBool('adhan_fade_in', val);
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Alarm-clock alarms: never deferred by Doze
+                        AppOptionTile.toggle(
+                          icon: Icons.alarm_on_outlined,
+                          title: t(context, 'alarmClockMode'),
+                          subtitle: t(context, 'alarmClockModeDesc'),
+                          value: _alarmClockMode,
+                          onChanged: (val) async {
+                            HapticFeedback.selectionClick();
+                            setState(() => _alarmClockMode = val);
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setBool('adhan_alarm_clock', val);
+                            // Re-arm every adhan alarm in the chosen mode
+                            await AdhanAlarmService.scheduleAllAlarms();
                           },
                         ),
                         const SizedBox(height: 12),

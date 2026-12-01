@@ -86,6 +86,38 @@ object AdhanAlarmScheduler {
     }
 
     /**
+     * The adhan alarm itself. By default an alarm-clock alarm
+     * (setAlarmClock): Android never defers it — no Doze quota, which the
+     * pre-adhan / countdown alarms around Maghrib and Isha could use up and
+     * delay the adhan past the 10-minute "late" limit (then only a quiet
+     * notification appears) — and it wakes the phone fully, like an alarm
+     * clock app. Cost: Android shows the alarm icon / "next alarm". Turned
+     * off in the app (flutter.adhan_alarm_clock = false) it falls back to
+     * setAlarmSafely. Needs the exact-alarm permission, like setExact*.
+     */
+    fun setPrayerAlarm(context: Context, triggerAtMillis: Long, pendingIntent: PendingIntent) {
+        val useAlarmClock = try {
+            NativePrefs.flutter(context).getBoolean(KEY_ALARM_CLOCK_MODE, true)
+        } catch (_: Exception) {
+            true
+        }
+        if (useAlarmClock && isExactAlarmAllowed(context)) {
+            try {
+                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val show = Compat.openAppPendingIntent(context, 0)
+                alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAtMillis, show), pendingIntent)
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "setAlarmClock refused (${e.message}) - using a regular exact alarm")
+            }
+        }
+        setAlarmSafely(context, triggerAtMillis, pendingIntent)
+    }
+
+    /** Flutter pref (default on): adhan alarms as alarm-clock alarms. */
+    const val KEY_ALARM_CLOCK_MODE = "flutter.adhan_alarm_clock"
+
+    /**
      * Get intent to open exact alarm settings (Android 12+)
      */
     fun getExactAlarmSettingsIntent(context: Context): Intent? {
@@ -147,7 +179,7 @@ object AdhanAlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        setAlarmSafely(context, epochMillis, pendingIntent)
+        setPrayerAlarm(context, epochMillis, pendingIntent)
         Log.d(TAG, "Scheduled $prayerName alarm for ${Date(epochMillis)} ($occurrenceKey)")
 
         // Also schedule (or cancel) the pre-adhan reminder
