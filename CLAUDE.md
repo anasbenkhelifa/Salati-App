@@ -123,13 +123,19 @@ Fonts (Tajawal, Space Grotesk, Amiri) are **bundled** in `assets/google_fonts/` 
 
 Prayer times are calculated **entirely offline** using the `adhan` Dart package. `PrayerTimesApiService` wraps it and returns `AlAdhanResponse` (the model uses "AlAdhan" naming as a historical artifact — there is no actual network API call). Results are cached in `SharedPreferences` via `PrayerTimesCacheService`.
 
-- Prayers are computed as **UTC instants** and each one is converted to the location's timezone on its own (correct on DST-change days). `AlAdhanTimings` carries both display strings (`fajr` = "HH:mm" wall clock at the location) and absolute instants (`fajrMs`…`ishaMs`, `nextFajrMs`).
+- Prayers are computed as **UTC instants** and each one is converted to the location's timezone on its own (correct on DST-change days). The `adhan` package rounds on the *device* clock, which goes wrong near the device's autumn DST change; `computeUtc` repairs those times exactly (`test/dst_rounding_test.dart` has golden instants — run it under a DST `TZ`). `AlAdhanTimings` carries both display strings (`fajr` = "HH:mm" wall clock at the location) and absolute instants (`fajrMs`…`ishaMs`, `nextFajrMs`).
 - **Never parse "HH:mm" onto today** for logic. Use `PrayerSchedule` (`lib/data/services/prayer_schedule.dart`, or `PrayerTimesApiProvider.instance.schedule`) for next prayer / countdown / "has passed" — it handles Isha after midnight, DST and device-vs-location timezone.
 - Above 48° latitude an angle-based high-latitude rule is applied; polar day/night falls back to the nearest computable latitude.
 - `cached_prayer_times_by_date` holds ~180 days (from yesterday) built on a background isolate (`computePrayerTimesByDateInBackground`).
 - Country → method / Asr school defaults live in `PrayerMethodResolver`; they apply only while the user hasn't chosen manually (`isManualMethod`, `isManualMadhab`).
 - User calculation options: high-latitude rule (`HighLatitudeRuleSetting`), per-prayer minute adjustments (`PrayerTimeAdjustments`, ±30, added on top of a method's own offsets) and the Hijri offset. Every computation path (provider, isolate builder `prayer_cache_builder.dart`, background refresh) must pass all of them.
-- Optional Maghrib Hijri day change (`hijri_maghrib_rollover`) is applied in `HijriDateProvider` and natively in `HijriText`.
+- Optional Maghrib Hijri day change (`hijri_maghrib_rollover`) is applied in `HijriDateProvider` and natively in `HijriText`. Screens use `HijriDateProvider.effectiveToday` for "today"; "tonight" events (Laylat al-Qadr) match `calendarDayHijriDate` (midnight-based).
+- Night prayer times (`NightTimes`: middle of the night, start of the last third) come from Maghrib and the next Fajr instants (`PrayerTimesApiProvider.nightAt`).
+- Date arithmetic on local dates uses calendar days (`DateTime(y, m, d + n)`), never `add(Duration(days: n))` — 24 h steps shift dates and hours across DST.
+
+### Devotional tools
+
+- Qada (make-up prayers) counter (`QadaCounts`, `qada_counts`, opened from the journal sheet) and tasbih counter (`TasbihState`, `tasbih_state`, opened from the Home title row) live in `devotion_counters.dart`; both are local-only.
 
 ### Android native layer
 
@@ -145,7 +151,7 @@ Prayer times are calculated **entirely offline** using the `adhan` Dart package.
 
 The Flutter side communicates via MethodChannels (`ForegroundServiceBridge`, `AdhanAlarmService`). When modifying prayer time cache keys or formats, both sides must stay in sync (`flutter.` prefix; ints are stored as Long).
 
-Notification ids: 1001 countdown, 1002 adhan playing, 3001 Kahf, 3100+ pre-adhan, 4100–4114 journal nudges, 4201–4203 summaries, 4300+ prayer time, 4400–4499 push.
+Notification ids: 1001 countdown, 1002 adhan playing, 3001 Kahf, 3100+ pre-adhan, 4100–4114 journal nudges (3 day slots × 5), 4201–4203 summaries, 4300+ prayer time, 4400–4499 push.
 
 ### Adding a new localization string
 
