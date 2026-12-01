@@ -9,6 +9,7 @@ import '../../core/localization/western_digits.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/services/adhan_alarm_service.dart';
 import '../../data/services/reliability_service.dart';
+import '../../domain/providers/prayer_times_api_provider.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/reliability_banner.dart';
 
@@ -365,10 +366,15 @@ class _ReliabilityScreenState extends State<ReliabilityScreen> {
     );
   }
 
-  /// Clock time, prefixed with a short date when it isn't today.
-  String _formatMoment(BuildContext context, DateTime time) {
+  /// Clock time, prefixed with a short date when it isn't today — at the
+  /// prayer location, like the prayer list (a city picked in another
+  /// timezone showed "Next adhan 15:56" next to Maghrib 16:56).
+  String _formatMoment(BuildContext context, DateTime instant) {
+    final provider = PrayerTimesApiProvider.instance;
+    final time = provider.locationWallClock(instant);
     final clock = formatPrayerClock(context, time: time);
-    final now = ReliabilityStatus.instance.currentTime();
+    final now =
+        provider.locationWallClock(ReliabilityStatus.instance.currentTime());
     if (time.year == now.year &&
         time.month == now.month &&
         time.day == now.day) {
