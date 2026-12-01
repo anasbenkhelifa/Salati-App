@@ -53,6 +53,26 @@ void main() {
       expect(s.tap().state.phrase, TasbihPhrase.subhanallah);
     });
 
+    test('each phrase keeps its own count when switching', () {
+      var s = const TasbihState();
+      for (var i = 0; i < 7; i++) {
+        s = s.tap().state;
+      }
+      s = s.withPhrase(TasbihPhrase.alhamdulillah);
+      expect(s.count, 0);
+      s = s.tap().state.tap().state; // 2
+      s = s.withPhrase(TasbihPhrase.subhanallah);
+      expect(s.count, 7, reason: 'back where it was');
+      expect(s.countOf(TasbihPhrase.alhamdulillah), 2);
+      expect(s.total, 9);
+      // Survives saving and loading
+      final loaded = TasbihState.fromJson(s.toJson());
+      expect(loaded.count, 7);
+      expect(loaded.withPhrase(TasbihPhrase.alhamdulillah).count, 2);
+      // A new target restarts every phrase
+      expect(s.withTarget(99).withPhrase(TasbihPhrase.alhamdulillah).count, 0);
+    });
+
     test('advanced() moves on by itself once the target is met', () {
       const done = TasbihState(count: 33, total: 33, target: 33);
       final next = done.advanced();

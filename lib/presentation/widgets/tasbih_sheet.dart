@@ -1,4 +1,6 @@
+import 'dart:math' as math;
 import 'dart:async';
+import 'package:vibration/vibration.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,8 +35,34 @@ class TasbihSheet extends StatefulWidget {
   State<TasbihSheet> createState() => _TasbihSheetState();
 }
 
-class _TasbihSheetState extends State<TasbihSheet> {
+class _TasbihSheetState extends State<TasbihSheet>
+    with SingleTickerProviderStateMixin {
   TasbihState _state = const TasbihState();
+
+  /// One short pulse per tap: press dip, ripple ring, flash, digit pop.
+  /// One-shot, so nothing animates at rest.
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 260),
+  );
+
+  void _startPulse() {
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    _pulse.forward(from: 0);
+  }
+
+  /// Target reached: a clear double buzz (the phone's own vibrator, which is
+  /// much stronger than a UI haptic tick), with the haptic as fallback.
+  Future<void> _buzzReached() async {
+    HapticFeedback.heavyImpact();
+    try {
+      if (await Vibration.hasVibrator()) {
+        await Vibration.vibrate(pattern: [0, 70, 90, 130]);
+      }
+    } catch (_) {
+      // No vibrator / plugin unavailable: the haptic above is enough
+    }
+  }
   SharedPreferences? _prefs;
   Timer? _saveDebounce;
 
@@ -58,6 +86,7 @@ class _TasbihSheetState extends State<TasbihSheet> {
 
   @override
   void dispose() {
+    _pulse.dispose();
     _advanceTimer?.cancel();
     _saveDebounce?.cancel();
     // Closed during the "33 / 33" moment: keep the move to the next phrase
@@ -78,12 +107,14 @@ class _TasbihSheetState extends State<TasbihSheet> {
 
   void _tap() {
     final r = _state.tap();
+    _startPulse();
     if (r.reached) {
-      HapticFeedback.heavyImpact();
+      _buzzReached();
     } else if (r.advanced) {
-      HapticFeedback.mediumImpact();
+      HapticFeedback.heavyImpact();
     } else {
-      HapticFeedback.selectionClick();
+      // A firm tick on every count (selectionClick was barely felt)
+      HapticFeedback.mediumImpact();
     }
     _set(r.state);
     // Target met: show it for a moment, then start the next phrase by
@@ -161,25 +192,107 @@ class _TasbihSheetState extends State<TasbihSheet> {
                             constraints: const BoxConstraints(maxWidth: 260),
                             child: AspectRatio(
                               aspectRatio: 1,
-                              child: AnimatedContainer(
-                              duration:
-                                  reduceMotion ? Duration.zero : AppMotion.fast,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: s.reachedTarget
-                                    ? AppTheme.currentAccentGradient
-                                    : null,
-                                color: s.reachedTarget
-                                    ? null
-                                    : glow.withValues(alpha: 0.08),
-                                border: Border.all(
-                                  color: glow.withValues(alpha: 0.45),
-                                  width: 2,
-                                ),
+                              child: AnimatedBuilder(
+                                animation: _pulse,
+                                builder: (context, child) {
+                                  // 0 → 1 → 0 over the pulse
+                                  final t = _pulse.isAnimating
+                                      ? math.sin(math.pi * _pulse.value)
+                                      : 0.0;
+                                  final ring = _pulse.isAnimating
+                                      ? Curves.easeOut.transform(_pulse.value)
+                                      : 1.0;
+                                  return Stack(
+                                    fit: StackFit.expand,
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      // Ripple ring leaving the circle
+                                      if (_pulse.isAnimating)
+                                        Transform.scale(
+                                          scale: 1.0 + 0.16 * ring,
+                                          child: DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              border: Border.all(
+                                                color: glow.withValues(
+                                                  alpha: 0.55 * (1 - ring),
+                                                ),
+                                                width: 3,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      // The button itself dips under the finger
+                                      Transform.scale(
+                                        scale: 1.0 - 0.045 * t,
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            gradient: s.reachedTarget
+                                                ? AppTheme.currentAccentGradient
+                                                : null,
+                                            color: s.reachedTarget
+                                                ? null
+                                                : glow.withValues(
+                                                    alpha: 0.08 + 0.16 * t,
+                                                  ),
+                                            border: Border.all(
+                                              color: glow.withValues(
+                                                alpha: 0.45 + 0.4 * t,
+                                              ),
+                                              width: 2,
+                                            ),
+                                            boxShadow: t > 0
+                                                ? [
+                                                    BoxShadow(
+                                                      color: glow.withValues(
+                                                        alpha: 0.35 * t,
+                                                      ),
+                                                      blurRadius: 28,
+                                                    ),
+                                                  ]
+                                                : null,
+                                          ),
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(24),
+                                            child: Transform.scale(
+                                              scale: 1.0 + 0.08 * t,
+                                              child: child,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      // Progress towards the target
+                                      if (s.hasTarget)
+                                        Padding(
+                                          padding: const EdgeInsets.all(7),
+                                          child: TweenAnimationBuilder<double>(
+                                            tween: Tween(
+                                              end: (s.count / s.target)
+                                                  .clamp(0.0, 1.0),
+                                            ),
+                                            duration: reduceMotion
+                                                ? Duration.zero
+                                                : AppMotion.fast,
+                                            builder: (context, v, _) =>
+                                                CircularProgressIndicator(
+                                              value: v,
+                                              strokeWidth: 4,
+                                              strokeCap: StrokeCap.round,
+                                              color: s.reachedTarget
+                                                  ? AppTheme.currentOnAccent
+                                                      .withValues(alpha: 0.6)
+                                                  : glow,
+                                              backgroundColor:
+                                                  Colors.transparent,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  );
+                                },
+                                child: _counterFace(context, s),
                               ),
-                              padding: const EdgeInsets.all(24),
-                              child: _counterFace(context, s),
-                            ),
                             ),
                           ),
                         ),
