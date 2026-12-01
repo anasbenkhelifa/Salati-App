@@ -373,17 +373,19 @@ class NotificationService {
 
   // ───────────────────── Prayer journal reminders & summaries ──────────────
 
-  // 4100 + slot*10 + prayer, slot = day number parity. Consecutive days
-  // always get different slots, and the slot is derived from the DATE (not
-  // "today/tomorrow" at sync time), so cancelling still targets the right
-  // reminder after midnight without a resync.
+  // 4100 + slot*5 + prayer, slot = day number mod 3. Yesterday, today and
+  // tomorrow always get different slots, and the slot is derived from the
+  // DATE (not "today/tomorrow" at sync time), so cancelling still targets
+  // the right reminder after midnight without a resync.
   static const int _prayedReminderBaseId = 4100;
 
   static int _prayedReminderId(DateTime day, int index) {
     final dayNumber =
         DateTime.utc(day.year, day.month, day.day).millisecondsSinceEpoch ~/
             Duration.millisecondsPerDay;
-    return _prayedReminderBaseId + (dayNumber % 2) * 10 + index;
+    // Three day slots (yesterday / today / tomorrow never collide):
+    // ids 4100–4114
+    return _prayedReminderBaseId + (dayNumber % 3) * 5 + index;
   }
   static const int _weeklySummaryId = 4201;
   static const int _monthlySummaryId = 4202;
@@ -434,10 +436,9 @@ class NotificationService {
           UpdateService.isFeatureEnabled('journal');
 
       // Clear all journal notifications first
-      for (int d = 0; d < 2; d++) {
-        for (int i = 0; i < 5; i++) {
-          await _notifications.cancel(_prayedReminderBaseId + d * 10 + i);
-        }
+      // (4100–4114 covers both this scheme and the older 2-slot one)
+      for (int id = _prayedReminderBaseId; id <= _prayedReminderBaseId + 14; id++) {
+        await _notifications.cancel(id);
       }
       if (!enabled) {
         await _notifications.cancel(_weeklySummaryId);
@@ -457,11 +458,9 @@ class NotificationService {
         // The cache is keyed by the DEVICE's calendar date (same as the
         // provider that writes it).
         final deviceNow = DateTime.now();
-        // Tomorrow, today, then yesterday: yesterday's Isha reminder can still
-        // be ahead after midnight (late Isha at high latitudes). Yesterday
-        // and tomorrow share an id slot, so yesterday's pending one wins;
-        // tomorrow's is rescheduled at the next sync, long before it's due.
-        for (final dayOffset in const [1, 0, -1]) {
+        // Yesterday too: its Isha reminder can still be ahead after
+        // midnight (late Isha at high latitudes)
+        for (final dayOffset in const [-1, 0, 1]) {
           final day = DateTime(
               deviceNow.year, deviceNow.month, deviceNow.day + dayOffset);
           final dateKey =

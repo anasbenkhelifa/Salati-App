@@ -115,6 +115,9 @@ class _TasbihSheetState extends State<TasbihSheet> {
                             label: Text(_phraseName(context, p)),
                             selected: s.phrase == p,
                             onSelected: (_) {
+                              // Re-tapping the selected chip must not wipe
+                              // the count
+                              if (s.phrase == p) return;
                               HapticFeedback.selectionClick();
                               _set(s.withPhrase(p));
                             },
@@ -164,51 +167,52 @@ class _TasbihSheetState extends State<TasbihSheet> {
                       ),
                     ),
                     const SizedBox(height: 20),
-                    // Target + reset
-                    Row(
+                    // Target, then reset on its own line (long labels such
+                    // as French "Remettre à zéro" at 2x text can't squeeze
+                    // the chips)
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Expanded(
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                t(context, 'tasbihTarget'),
-                                style: TextStyle(
-                                  color: AppTheme.currentTextSecondary,
-                                  fontSize: 13,
-                                ),
-                              ),
-                              for (final target in TasbihState.targets)
-                                ChoiceChip(
-                                  label: Text(target == 0
-                                      ? t(context, 'tasbihNoLimit')
-                                      : westernDigits('$target')),
-                                  selected: s.target == target,
-                                  onSelected: (_) {
-                                    HapticFeedback.selectionClick();
-                                    _set(s.withTarget(target));
-                                  },
-                                ),
-                            ],
+                        Text(
+                          t(context, 'tasbihTarget'),
+                          style: TextStyle(
+                            color: AppTheme.currentTextSecondary,
+                            fontSize: 13,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        TextButton.icon(
-                          onPressed: s.count == 0
-                              ? null
-                              : () {
-                                  HapticFeedback.mediumImpact();
-                                  _set(s.reset());
-                                },
-                          icon: const Icon(Icons.restart_alt_rounded),
-                          label: Text(t(context, 'tasbihReset')),
-                          style: TextButton.styleFrom(
-                            foregroundColor: glow,
+                        for (final target in TasbihState.targets)
+                          ChoiceChip(
+                            label: Text(target == 0
+                                ? t(context, 'tasbihNoLimit')
+                                : westernDigits('$target')),
+                            selected: s.target == target,
+                            onSelected: (_) {
+                              // Re-tapping the selected chip must not wipe
+                              // the count
+                              if (s.target == target) return;
+                              HapticFeedback.selectionClick();
+                              _set(s.withTarget(target));
+                            },
                           ),
-                        ),
                       ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: s.count == 0 && s.total == 0
+                          ? null
+                          : () {
+                              HapticFeedback.mediumImpact();
+                              _set(s.reset());
+                            },
+                      icon: const Icon(Icons.restart_alt_rounded),
+                      label: Text(
+                        t(context, 'tasbihReset'),
+                        textAlign: TextAlign.center,
+                      ),
+                      style: TextButton.styleFrom(foregroundColor: glow),
                     ),
                   ],
                 ),

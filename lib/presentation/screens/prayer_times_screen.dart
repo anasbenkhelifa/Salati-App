@@ -1010,29 +1010,32 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
           context,
           time: _provider.locationWallClock(utc),
         );
-    Widget line(String label, String time) => Row(
-          children: [
-            Expanded(
-              child: Text(
+    // Side by side when they fit; at large text the time drops under the
+    // label instead of squeezing it to a few letters
+    Widget line(String label, String time) => SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              Text(
                 label,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: AppTheme.currentTextSecondary,
                   fontSize: 14,
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              time,
-              style: TextStyle(
-                color: AppTheme.currentTextSecondary,
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
+              Text(
+                time,
+                style: TextStyle(
+                  color: AppTheme.currentTextSecondary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
 
     return Padding(

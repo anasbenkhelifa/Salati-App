@@ -44,6 +44,11 @@ class HijriDateProvider extends ChangeNotifier {
   /// 27th night) are defined against this date.
   HijriDate? get calendarDayHijriDate => _calendarDayDate ?? _hijriDate;
   HijriDate? _calendarDayDate;
+
+  /// Gregorian day [_calendarDayDate] was computed for. With the Maghrib day
+  /// change on, the shown date and this one change at different moments
+  /// (Maghrib vs midnight), so each is tracked separately.
+  DateTime? _calendarLoadedFor;
   bool get isLoading => _isLoading;
   String? get error => _error;
   int get offset => _offset;
@@ -115,7 +120,11 @@ class HijriDateProvider extends ChangeNotifier {
   Future<void> initialize() {
     _ensureRollover();
     final today = _effectiveDay(now());
-    if (_hijriDate != null && _loadedFor == today) return Future.value();
+    if (_hijriDate != null &&
+        _loadedFor == today &&
+        _calendarLoadedFor == _day(now())) {
+      return Future.value();
+    }
     return _loading ??= _load().whenComplete(() => _loading = null);
   }
 
@@ -135,6 +144,7 @@ class HijriDateProvider extends ChangeNotifier {
       _calendarDayDate = midnightDay == today
           ? date
           : await _service.getAdjustedHijriDate(midnightDay);
+      _calendarLoadedFor = midnightDay;
       _offset = await _service.getHijriOffset();
       if (date != null) {
         _hijriDate = date;
@@ -192,7 +202,9 @@ class HijriDateProvider extends ChangeNotifier {
   /// Reload if the calendar day changed since the date was computed.
   void checkForNewDay() {
     final loaded = _loadedFor;
-    if (loaded == null || _effectiveDay(now()) != loaded) {
+    if (loaded == null ||
+        _effectiveDay(now()) != loaded ||
+        _calendarLoadedFor != _day(now())) {
       initialize();
     } else {
       _scheduleMidnight();
@@ -202,6 +214,7 @@ class HijriDateProvider extends ChangeNotifier {
   /// Refresh the Hijri date
   Future<void> refresh() async {
     _loadedFor = null;
+    _calendarLoadedFor = null;
     await initialize();
   }
 

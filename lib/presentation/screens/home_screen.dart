@@ -17,7 +17,6 @@ import '../widgets/hijri_calendar_sheet.dart';
 import '../widgets/second_clock.dart';
 import '../widgets/tap_target.dart';
 import '../widgets/tasbih_sheet.dart';
-import '../../data/services/bilingual_location_service.dart';
 import '../../data/services/prayer_schedule.dart';
 import 'package:provider/provider.dart';
 
@@ -98,7 +97,13 @@ class _HomeScreenState extends State<HomeScreen>
               // Title + tasbih counter
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Stack(
+                // Full width and 48dp tall: the button sits at the screen
+                // edge in every language, and its touch area isn't clipped
+                // by a Stack only as tall as the title
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: Stack(
                   alignment: Alignment.center,
                   children: [
                     Padding(
@@ -121,6 +126,7 @@ class _HomeScreenState extends State<HomeScreen>
                       child: _buildTasbihButton(context),
                     ),
                   ],
+                ),
                 ),
               ),
               const SizedBox(height: 12),

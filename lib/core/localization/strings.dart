@@ -406,7 +406,7 @@ const Map<String, Map<String, String>> _strings = {
     'qadaLeft': '{n} صلاة للقضاء',
     'qadaEmpty': 'لا صلوات للقضاء',
     'qadaHint': 'سجّل الصلوات الفائتة، واضغط − كلما قضيت صلاة. تبقى هذه البيانات على هاتفك فقط.',
-    'qadaAddDay': 'إضافة يوم كامل (٥ صلوات)',
+    'qadaAddDay': 'إضافة يوم كامل (5 صلوات)',
     'qadaAddOne': 'إضافة صلاة {prayer}',
     'qadaMadeUp': 'قضيت صلاة {prayer}',
     'qadaCountLabel': '{prayer}: {n}',

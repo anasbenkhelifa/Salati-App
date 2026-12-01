@@ -229,8 +229,13 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     if (today == null) return null;
     final fajrMs = today.fajrMs;
     final prev = _previousDayTimings;
+    // prev must really be the night ending at today's Fajr (not a stale
+    // day while the caches are being rebuilt)
+    final prevFajr = prev?.nextFajrMs;
     if (fajrMs != null &&
         prev != null &&
+        prevFajr != null &&
+        (prevFajr - fajrMs).abs() < const Duration(minutes: 30).inMilliseconds &&
         now.millisecondsSinceEpoch < fajrMs) {
       final lastNight = NightTimes.fromTimings(prev);
       if (lastNight != null) return lastNight;
@@ -490,6 +495,9 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       _isOfflineMode = false;
       _prayerTimesDate = dateStr;
       _state = PrayerDataState.success;
+      // The day before is now the old "today": load it right away rather
+      // than after the slow multi-day rebuild below
+      await _loadPreviousDayTimings();
 
       // Update cache with new prayer times
       await _cacheService.updatePrayerTimes(

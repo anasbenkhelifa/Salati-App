@@ -81,8 +81,10 @@ class _PrayerLogSheetState extends State<PrayerLogSheet> {
     HapticFeedback.selectionClick();
     setState(() => week[dayIndex][prayerKey] = newValue);
     await PrayerLogService.instance.setPrayed(date, prayerKey, newValue);
-    // Checked here: its "Did you pray?" nudge is no longer needed
-    if (newValue) {
+    // Checked here: its "Did you pray?" nudge is no longer needed. Only
+    // today's and yesterday's can still be pending (older days would hit
+    // another day's id slot).
+    if (newValue && dayIndex >= 5) {
       final index = PrayerLogService.prayerKeys.indexOf(prayerKey);
       if (index >= 0) {
         NotificationService().cancelPrayedReminder(index, day: date);

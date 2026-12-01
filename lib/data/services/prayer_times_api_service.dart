@@ -460,8 +460,7 @@ class PrayerTimesApiService {
   /// clock (`toLocal()` then rebuilt from its fields). A time inside the
   /// device's repeated autumn DST hour can then land on the other occurrence
   /// of that hour — one hour off (e.g. phone in New York, location Algiers,
-  /// sunrise on 2026-11-01). Such times are repaired against the same prayer
-  /// on an adjacent day, which is never in that hour.
+  /// sunrise on 2026-11-01). Such times are recomputed exactly: see below.
   static UtcPrayerTimes computeUtc(
     double latitude,
     double longitude,
@@ -471,47 +470,84 @@ class PrayerTimesApiService {
   }) {
     final times = _computeRaw(latitude, longitude, day, params,
         highLatitudeRule: highLatitudeRule);
-    final suspect = [
-      for (final t in times) _localOffsetChangeNear(t),
-    ];
-    if (suspect.every((s) => s == null)) return UtcPrayerTimes(times);
+    // Times near a device fall-back change (when clocks go back): the
+    // rounding may have picked the wrong occurrence of the repeated hour, or
+    // rolled over its end (01:59:40 → "02:00", now on the far side).
+    final shifts = [for (final t in times) _fallBackShiftNear(t)];
+    if (shifts.every((s) => s == null)) return UtcPrayerTimes(times);
 
-    List<DateTime>? reference;
-    for (final o in const [-1, 1]) {
-      try {
-        reference = _computeRaw(latitude, longitude,
-                DateTime(day.year, day.month, day.day + o), params,
-                highLatitudeRule: highLatitudeRule)
-            .map((t) => t.subtract(Duration(days: o)))
-            .toList();
-        break;
-      } catch (_) {}
-    }
-    if (reference == null) return UtcPrayerTimes(times);
-    final fixed = <DateTime>[];
-    for (var i = 0; i < times.length; i++) {
-      final t = times[i];
-      final shift = suspect[i];
-      if (shift == null) {
-        fixed.add(t);
-        continue;
+    // Exact repair, same day and latitude: recompute with just that prayer
+    // pushed two DST shifts away (adhan applies user adjustments last), so
+    // it rounds clear of the change; then take the push back off. A time
+    // that was right comes back unchanged.
+    final fixed = List<DateTime>.of(times);
+    final saved = params.adjustments;
+    try {
+      for (var i = 0; i < times.length; i++) {
+        final shift = shifts[i];
+        if (shift == null) continue;
+        final shiftMin = shift.inMinutes;
+        for (final push in [2 * shiftMin, -2 * shiftMin]) {
+          params.adjustments = _withExtra(saved, i, push);
+          final probe = _computeRaw(latitude, longitude, day, params,
+              highLatitudeRule: highLatitudeRule)[i];
+          if (_roundsAmbiguously(probe)) continue; // try the other way
+          fixed[i] = probe.subtract(Duration(minutes: push));
+          break;
+        }
       }
-      final ref = reference[i];
-      var best = t;
-      for (final c in [t.subtract(shift), t.add(shift)]) {
-        if (c.difference(ref).abs() < best.difference(ref).abs()) best = c;
-      }
-      fixed.add(best);
+    } catch (_) {
+      // Keep the unrepaired values rather than fail the calculation
+    } finally {
+      params.adjustments = saved;
     }
     return UtcPrayerTimes(fixed);
   }
 
-  /// The device's UTC-offset change near [t] (null if none within ±3 h).
-  static Duration? _localOffsetChangeNear(DateTime t) {
-    final before = t.subtract(const Duration(hours: 3)).toLocal().timeZoneOffset;
+  /// The size of a device fall-back change within 3 h of [t] (the offset
+  /// decreases, repeating wall-clock times), or null.
+  static Duration? _fallBackShiftNear(DateTime t) {
+    final before =
+        t.subtract(const Duration(hours: 3)).toLocal().timeZoneOffset;
     final after = t.add(const Duration(hours: 3)).toLocal().timeZoneOffset;
-    return before == after ? null : (before - after).abs();
+    return before > after ? before - after : null;
   }
+
+  /// Whether rounding [t] on the device clock can go wrong: its wall time
+  /// (or the minute before it, which rounding may roll over from) also
+  /// exists one DST shift away, i.e. inside a repeated autumn hour.
+  static bool _roundsAmbiguously(DateTime t) {
+    final shift = _fallBackShiftNear(t);
+    if (shift == null) return false;
+    bool repeated(DateTime x) {
+      final w = x.toLocal();
+      for (final c in [x.subtract(shift), x.add(shift)]) {
+        final v = c.toLocal();
+        if (v.year == w.year &&
+            v.month == w.month &&
+            v.day == w.day &&
+            v.hour == w.hour &&
+            v.minute == w.minute) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    return repeated(t) || repeated(t.subtract(const Duration(minutes: 1)));
+  }
+
+  /// Copy of [a] with [minutes] added to prayer [index]
+  /// (0 Fajr, 1 sunrise, 2 Dhuhr, 3 Asr, 4 Maghrib, 5 Isha).
+  static PrayerAdjustments _withExtra(PrayerAdjustments a, int index, int minutes) =>
+      PrayerAdjustments(
+        fajr: a.fajr + (index == 0 ? minutes : 0),
+        sunrise: a.sunrise + (index == 1 ? minutes : 0),
+        dhuhr: a.dhuhr + (index == 2 ? minutes : 0),
+        asr: a.asr + (index == 3 ? minutes : 0),
+        maghrib: a.maghrib + (index == 4 ? minutes : 0),
+        isha: a.isha + (index == 5 ? minutes : 0),
+      );
 
   /// Fajr, sunrise, Dhuhr, Asr, Maghrib, Isha as UTC instants (unrepaired).
   static List<DateTime> _computeRaw(

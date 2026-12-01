@@ -24,6 +24,7 @@ import 'firebase_options.dart';
 import 'data/services/analytics_service.dart';
 import 'data/services/push_notification_service.dart';
 import 'services/update_service.dart';
+import 'data/services/notification_service.dart';
 import 'presentation/widgets/ui_settings.dart';
 
 /// Headless entry point started by the native background job
@@ -97,7 +98,13 @@ void main() async {
     // Remote feature flags (feature_journal…) apply to every install, not
     // only sideloaded ones that run the update check. Non-blocking; screens
     // re-read the flags when it lands.
-    UpdateService.ensureFetched().then((_) => UiSettings.notifyChanged());
+    UpdateService.ensureFetched().then((_) {
+      UiSettings.notifyChanged();
+      // A remotely disabled journal also drops its pending nudges
+      if (!UpdateService.isFeatureEnabled('journal')) {
+        NotificationService().syncPrayedReminders();
+      }
+    });
   }
 
   // Initialize date formatting and theme in parallel
