@@ -444,6 +444,30 @@ object AdhanAlarmScheduler {
     fun occurrenceKey(prayerId: Int, day: PrayerDay): String = "${prayerNames[prayerId]}_${day.dateKey}"
 
     /**
+     * The CURRENT cached instant of prayer [prayerId] nearest to [around]
+     * (the instant an alarm or reminder was armed for), looking at that day
+     * and its neighbours; null when the cache can't say (no data, projected).
+     * Receivers use it to spot an alarm armed for a time the cache no longer
+     * has — the prayer moved after a recalculation (ported from 3.0.2).
+     */
+    fun currentEpochNear(context: Context, prayerId: Int, around: Long): Long? {
+        if (prayerId !in 0..4 || around <= 0) return null
+        var best: Long? = null
+        for (offset in -1..1) {
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = around
+                add(Calendar.DAY_OF_MONTH, offset)
+            }
+            val day = getPrayerDay(context, cal) ?: continue
+            if (day.isProjected) continue
+            val e = day.epochs[prayerId]
+            if (e <= 0) continue
+            if (best == null || Math.abs(e - around) < Math.abs(best - around)) best = e
+        }
+        return best
+    }
+
+    /**
      * (Re)arm every prayer's alarm for its next occurrence, plus pre-adhan
      * reminders and the midnight refresh. Idempotent — call it from every
      * entry point (app open, each fired alarm, midnight, boot, time/timezone

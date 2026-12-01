@@ -20,8 +20,10 @@ import '../../data/services/islamic_event_service.dart';
 import '../../data/services/adhan_alarm_service.dart';
 import '../../core/localization/strings.dart';
 import '../../domain/providers/prayer_times_api_provider.dart';
+import '../../services/update_notifier.dart';
 import '../../services/update_service.dart';
 import '../../widgets/update_dialog.dart';
+import '../../data/services/notification_service.dart';
 import '../widgets/rate_app_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
@@ -43,7 +45,7 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _currentIndex = 1; // Start on Home (index 1)
   late final PageController _pageController;
 
@@ -78,9 +80,14 @@ class _AppShellState extends State<AppShell> {
     // Listen to prayer data state for tour & rating prompt
     PrayerTimesApiProvider.instance.addListener(_onPrayerDataChanged);
     _warmUpShaders();
+    // Log the launch page. `_onPageChanged` only fires on swipe, so without
+    // this the default page (Home) never registered a screen_view.
+    AnalyticsService.instance.logPageView(_pageNames[_currentIndex]);
+    WidgetsBinding.instance.addObserver(this);
     // Try to trigger tour immediately if data is already loaded
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _tryTriggerTourAndRatingPrompt();
+      _handleUpdateNotificationLaunch();
     });
     // Launcher shortcuts: the page asked for at cold start, and later ones
     _launchSub = LaunchNavigationService.instance.requests.listen(_openLaunchPage);
@@ -103,6 +110,25 @@ class _AppShellState extends State<AppShell> {
         _pageController.jumpToPage(2);
       case LaunchPage.reliability:
         ReliabilityScreen.open(context);
+    }
+  }
+
+  /// A tap on the update notification means the user already said yes, so jump
+  /// straight to the download instead of waiting for the tour/rating chain
+  /// that normally gates the update check.
+  Future<void> _handleUpdateNotificationLaunch() async {
+    // Covers a cold start, where the tap arrives as the launch intent rather
+    // than through the plugin callback.
+    await NotificationService().captureLaunchNotification();
+    if (!UpdateNotifier.consumeLaunchedFromUpdateTap() || !mounted) return;
+    await _checkForUpdate(fromNotificationTap: true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The app was already running and the user tapped the notification.
+    if (state == AppLifecycleState.resumed) {
+      _handleUpdateNotificationLaunch();
     }
   }
 
@@ -136,6 +162,7 @@ class _AppShellState extends State<AppShell> {
   @override
   void dispose() {
     _launchSub?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _pageController.dispose();
     AppShell.activePageController = null;
     AppShell.activeContext = null;
@@ -182,27 +209,65 @@ class _AppShellState extends State<AppShell> {
     await _checkBatteryExemptionPrompt();
     if (!mounted) return;
 
-    final update = await UpdateService.checkForUpdate();
+    // Also posts the update to the notification shade (once per version), so
+    // users who rarely open the app still learn about it.
+    final notifier = UpdateNotifier(NotificationService().plugin);
+    final lang = AppLocaleProvider.read(context).locale.languageCode;
+    final update = await notifier.checkAndNotify(languageCode: lang);
     if (!mounted) return;
     if (update.available && update.forced) {
-      await showUpdateDialog(
-        context,
-        forced: true,
-        changelog: update.changelog,
-      );
+      await _showUpdateOnce(notifier, update);
       return;
     }
 
     final ratingShown = await _checkRatingPrompt();
     if (ratingShown || !mounted) return;
 
-    if (update.available) {
-      await showUpdateDialog(
-        context,
-        forced: false,
-        changelog: update.changelog,
-      );
-    }
+    if (update.available) await _showUpdateOnce(notifier, update);
+  }
+
+  /// The post-tour dialog, unless a tap on the update notification already
+  /// opened it this session.
+  Future<void> _showUpdateOnce(UpdateNotifier notifier, UpdateInfo update) async {
+    if (_updateChecked || !mounted) return;
+    _updateChecked = true;
+    await showUpdateDialog(
+      context,
+      forced: update.forced,
+      changelog: update.changelog,
+    );
+    // Dialog dismissed one way or another — the shade entry is now noise.
+    await notifier.cancel();
+  }
+
+  /// True once the update dialog has been shown this session, so the launch
+  /// path and the post-tour path can't both open it.
+  bool _updateChecked = false;
+
+  /// Checks for an update, posts a shade notification when there is one, and
+  /// opens the dialog while the app is in front.
+  ///
+  /// [fromNotificationTap] means the user already chose to update, so the
+  /// download starts immediately rather than asking again.
+  Future<void> _checkForUpdate({bool fromNotificationTap = false}) async {
+    // A tap is an explicit request and must always be honoured — the guard
+    // only exists to stop the launch and post-tour paths racing each other.
+    if (_updateChecked && !fromNotificationTap) return;
+    _updateChecked = true;
+
+    final lang = AppLocaleProvider.read(context).locale.languageCode;
+    final notifier = UpdateNotifier(NotificationService().plugin);
+    final update = await notifier.checkAndNotify(languageCode: lang);
+    if (!mounted || !update.available) return;
+
+    await showUpdateDialog(
+      context,
+      forced: update.forced,
+      changelog: update.changelog,
+      autoStart: fromNotificationTap,
+    );
+    // Dialog dismissed one way or another — the shade entry is now noise.
+    await notifier.cancel();
   }
 
   /// One-time prompt asking for battery-optimization exemption so the adhan

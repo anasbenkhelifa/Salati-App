@@ -149,19 +149,25 @@ class _LivingBackgroundState extends State<LivingBackground>
   bool _baking = false;
   Size? _lastLayoutSize;
 
+  /// Night theme opts out of the ambient layer entirely — no rosettes, no
+  /// auroras, just the Scaffold's flat navy gradient showing through (as in
+  /// 3.0.2). The drift is stopped, the baked lattice freed and the frosted
+  /// sheet backdrop withdrawn (sheets are solid then) while it's on.
+  bool _bare = AppTheme.isNightMode;
+
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(vsync: this, duration: AppMotion.ambient)
-      ..repeat();
+    _controller = AnimationController(vsync: this, duration: AppMotion.ambient);
     // 30fps is indistinguishable for an 8px/s drift; on 120Hz displays this
     // skips 3 of every 4 ambient repaints.
     _ambient = _ThrottledListenable(_controller, targetFps: 30);
     AppThemeProvider.instance.addListener(_onThemeChanged);
   }
 
-  /// On/offstage (a page pushed over the shell mutes its tickers). Cached
-  /// here because the backdrop reads it while a sheet paints.
+  /// On/offstage (a page pushed over the shell mutes its tickers, so the
+  /// drift already stops while it's covered). Cached here because the
+  /// backdrop reads it while a sheet paints.
   ValueListenable<bool>? _tickerMode;
 
   @override
@@ -170,14 +176,8 @@ class _LivingBackgroundState extends State<LivingBackground>
     _tickerMode = TickerMode.getNotifier(context);
     // Reduce motion (system "Remove animations"): freeze the drift and the
     // swipe parallax; the auroras and rosettes stay, just still.
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    if (reduce == _reduceMotion && _controller.isAnimating != reduce) return;
-    _reduceMotion = reduce;
-    if (reduce) {
-      _controller.stop();
-    } else if (!_controller.isAnimating) {
-      _controller.repeat();
-    }
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _syncTicker();
   }
 
   @override
@@ -188,7 +188,41 @@ class _LivingBackgroundState extends State<LivingBackground>
     }
   }
 
-  void _onThemeChanged() => _maybeBake();
+  /// The drift runs only when there is something to animate.
+  void _syncTicker() {
+    final shouldRun = !_bare && !_reduceMotion;
+    if (shouldRun && !_controller.isAnimating) {
+      _controller.repeat();
+    } else if (!shouldRun && _controller.isAnimating) {
+      _controller.stop();
+    }
+  }
+
+  void _onThemeChanged() {
+    final bare = AppTheme.isNightMode;
+    if (bare != _bare) {
+      _bare = bare;
+      if (bare) {
+        _withdrawBackdrop();
+        _latticeImage?.dispose();
+        _latticeImage = null;
+        _bakedSize = null;
+        _bakedLineColor = null;
+      }
+      _syncTicker();
+      if (mounted) setState(() {});
+    }
+    _maybeBake();
+  }
+
+  /// Stop sharing our baked pattern (sheets fall back to a solid surface).
+  void _withdrawBackdrop() {
+    final mine = _published;
+    _published = null;
+    if (mine != null && identical(LivingBackground._backdrop.value, mine)) {
+      LivingBackground._publish(null);
+    }
+  }
 
   LivingBackdrop? _published;
 
@@ -237,7 +271,7 @@ class _LivingBackgroundState extends State<LivingBackground>
   /// (Re)bake the lattice image if the size or line color changed.
   void _maybeBake() {
     final size = _lastLayoutSize;
-    if (!mounted || size == null || size.isEmpty) return;
+    if (!mounted || _bare || size == null || size.isEmpty) return;
     final lineColor = _LivingBackgroundPainter.latticeLineColor(
       widget.eventTint,
     );
@@ -296,6 +330,10 @@ class _LivingBackgroundState extends State<LivingBackground>
 
   @override
   Widget build(BuildContext context) {
+    // Night: paint nothing at all — the Scaffold gradient below is the whole
+    // background. No painter, so no repaints and no parallax either.
+    if (_bare) return const SizedBox.expand();
+
     final pageController = _reduceMotion ? null : widget.pageController;
     final repaint =
         pageController == null

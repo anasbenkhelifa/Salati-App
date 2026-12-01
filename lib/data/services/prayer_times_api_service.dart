@@ -3,8 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:adhan/adhan.dart';
 import 'package:intl/intl.dart';
 import 'package:timezone/timezone.dart' as tz;
-import 'package:lat_lng_to_timezone/lat_lng_to_timezone.dart' as tzmap;
 import 'package:hijri/hijri_calendar.dart';
+import 'timezone_resolver.dart';
 
 /// Legacy models kept for backwards compatibility with the app architecture
 class AlAdhanTimings {
@@ -209,10 +209,13 @@ enum CalculationMethodId {
   // Mosquée de Paris table, which the old label wrongly claimed).
   france(20, 'France (UOIF, 12°)', 'فرنسا (اتحاد مسلمي فرنسا، 12°)'),
   jakim(21, 'JAKIM (Malaysia)', 'جاكيم (ماليزيا)'),
-  tunisia(18, 'Tunisia (Ministry of Religious Affairs)', 'تونس (وزارة الشؤون الدينية)'),
-  jordan(23, 'Jordan (Ministry of Awqaf)', 'الأردن (وزارة الأوقاف)'),
-  // Ids are persisted in prefs; 30+ avoids clashing with existing ones.
-  morocco(30, 'Morocco (Ministry of Habous)', 'المغرب (وزارة الأوقاف)');
+  // Ids are persisted in prefs. Morocco 22, Tunisia 23 and Russia 14 are the
+  // ids 3.0.2 shipped with, so users who picked them keep their method;
+  // Jordan (added later) takes a fresh id.
+  morocco(22, 'Morocco (Ministry of Habous)', 'المغرب (وزارة الأوقاف)'),
+  tunisia(23, 'Tunisia (Ministry of Religious Affairs)', 'تونس (وزارة الشؤون الدينية)'),
+  russia(14, 'Spiritual Administration of Russia', 'الإدارة الدينية لمسلمي روسيا'),
+  jordan(31, 'Jordan (Ministry of Awqaf)', 'الأردن (وزارة الأوقاف)');
 
   final int id;
   final String nameEn;
@@ -224,7 +227,19 @@ enum CalculationMethodId {
   /// sea-level times by convention, so they opt out.
   bool get appliesElevationCorrection => this != CalculationMethodId.algeria;
 
-  CalculationParameters getParametersForDate(DateTime date) {
+  /// Number of minutes Imsak precedes Fajr. Saudi practice under Umm al-Qura is
+  /// a 30-minute precaution; the general convention elsewhere is 10.
+  int get imsakMinutesBeforeFajr =>
+      this == CalculationMethodId.ummAlQura ? 30 : 10;
+
+  /// Parameters for [date]. The high-latitude rule is applied at compute time
+  /// from the user's setting (PrayerTimesApiService.computeUtc).
+  /// [hijriOffsetDays] shifts the Hijri date used for Umm al-Qura's Ramadan
+  /// Isha; callers that already pass a shifted [date] leave it at 0.
+  CalculationParameters getParametersForDate(
+    DateTime date, {
+    int hijriOffsetDays = 0,
+  }) {
     switch (this) {
       case CalculationMethodId.mwl:
         return CalculationMethod.muslim_world_league.getParameters();
@@ -239,7 +254,9 @@ enum CalculationMethodId {
         final params = CalculationMethod.umm_al_qura.getParameters();
         params.ishaAngle = 0;
 
-        final hijri = HijriCalendar.fromDate(date);
+        final hijri = HijriCalendar.fromDate(
+          DateTime(date.year, date.month, date.day + hijriOffsetDays, 12),
+        );
         final isRamadan = hijri.hMonth == 9;
         params.ishaInterval = isRamadan ? 120 : 90;
 
@@ -277,9 +294,20 @@ enum CalculationMethodId {
           ),
         );
       case CalculationMethodId.france:
-        return CalculationParameters(fajrAngle: 12, ishaAngle: 12);
+        // The `dhuhr: 1` precaution matches every table-backed method in the
+        // adhan package; without it these hand-built methods sat a minute
+        // ahead of the rest of the app (as in 3.0.2).
+        return CalculationParameters(
+          fajrAngle: 12,
+          ishaAngle: 12,
+          methodAdjustments: PrayerAdjustments(dhuhr: 1),
+        );
       case CalculationMethodId.jakim:
-        return CalculationParameters(fajrAngle: 20, ishaAngle: 18);
+        return CalculationParameters(
+          fajrAngle: 20,
+          ishaAngle: 18,
+          methodAdjustments: PrayerAdjustments(dhuhr: 1),
+        );
       case CalculationMethodId.tunisia:
         // Tunisian Ministry of Religious Affairs (AlAdhan method 18)
         return CalculationParameters(fajrAngle: 18, ishaAngle: 18);
@@ -301,6 +329,13 @@ enum CalculationMethodId {
             dhuhr: 5,
             maghrib: 5,
           ),
+        );
+      case CalculationMethodId.russia:
+        // Spiritual Administration of Muslims of Russia (AlAdhan method 14)
+        return CalculationParameters(
+          fajrAngle: 16,
+          ishaAngle: 15,
+          methodAdjustments: PrayerAdjustments(dhuhr: 1),
         );
     }
   }
@@ -403,11 +438,19 @@ class PrayerTimesApiService {
   };
 
   /// IANA zone name for a coordinate (offline lookup), never empty.
-  static String timezoneNameFor(double latitude, double longitude) {
-    final name = tzmap.latLngToTimezoneString(latitude, longitude);
-    if (name == 'unknown' || name.isEmpty) return 'UTC';
-    return name;
-  }
+  ///
+  /// Goes through [TimezoneResolver]: the ISO country code wins for
+  /// single-zone countries, and a checked box override fixes northern Algeria
+  /// (Algiers, Blida, Tipaza…), which the polygon lookup puts in
+  /// Europe/Madrid — EU DST made every prayer an hour late from March to
+  /// October there (fixed in 3.0.2).
+  static String timezoneNameFor(
+    double latitude,
+    double longitude, {
+    String? isoCountryCode,
+  }) =>
+      TimezoneResolver.resolve(latitude, longitude,
+          isoCountryCode: isoCountryCode);
 
   /// Resolve a tz [tz.Location] for [name], trying known aliases. Returns
   /// null when the database has no such zone (caller falls back to a
@@ -604,6 +647,7 @@ class PrayerTimesApiService {
     required MadhabId madhab,
     DateTime? date,
     double elevation = 0,
+    String? isoCountryCode,
     bool verbose = true,
     int hijriOffsetDays = 0,
     HighLatitudeRuleSetting highLatitudeRule = HighLatitudeRuleSetting.auto,
@@ -617,7 +661,8 @@ class PrayerTimesApiService {
     // offset to the whole day and was one hour off).
     final day = DateTime(date.year, date.month, date.day);
 
-    final tzName = timezoneNameFor(latitude, longitude);
+    final tzName =
+        timezoneNameFor(latitude, longitude, isoCountryCode: isoCountryCode);
     final location = locationFor(tzName);
     final fallbackOffset = Duration(hours: (longitude / 15).round());
 
@@ -694,7 +739,8 @@ class PrayerTimesApiService {
         maghribUtc.add(Duration(minutes: nightDuration.inMinutes ~/ 2));
 
     // Imsak is typically 10 minutes before Fajr
-    final imsak = prayers.fajr.subtract(const Duration(minutes: 10));
+    final imsak = prayers.fajr
+        .subtract(Duration(minutes: method.imsakMinutesBeforeFajr));
 
     final timings = AlAdhanTimings(
       fajr: fmt(prayers.fajr),

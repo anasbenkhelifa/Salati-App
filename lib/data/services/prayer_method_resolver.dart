@@ -24,11 +24,15 @@ class PrayerMethodResolver {
       case 'AF':
       case 'BD':
       case 'IN':
+      case 'LK':
+      case 'MV':
+      case 'NP':
         return CalculationMethodId.karachi;
       case 'EG':
       case 'SY':
       case 'IQ':
       case 'LB':
+      case 'PS':
       case 'LY':
       case 'SD':
         return CalculationMethodId.egypt;
@@ -37,10 +41,12 @@ class PrayerMethodResolver {
       case 'IR':
         return CalculationMethodId.tehran;
       case 'MY':
+      case 'BN':
         return CalculationMethodId.jakim;
       case 'SG':
       case 'ID':
-      case 'BN':
+      case 'TH':
+      case 'PH':
         return CalculationMethodId.singapore;
       case 'TR':
         return CalculationMethodId.turkey;
@@ -49,9 +55,18 @@ class PrayerMethodResolver {
       case 'DZ':
         return CalculationMethodId.algeria;
       case 'MA':
+      case 'EH':
         return CalculationMethodId.morocco;
       case 'TN':
         return CalculationMethodId.tunisia;
+      case 'RU':
+      case 'KZ':
+      case 'KG':
+      case 'UZ':
+      case 'TJ':
+      case 'TM':
+      case 'AZ':
+        return CalculationMethodId.russia;
       default:
         // MWL for Europe and the rest of the world
         return CalculationMethodId.mwl;

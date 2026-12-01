@@ -162,17 +162,19 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
 
   /// Get location name for Prayer Times screen (full: Country • City)
   String getLocationName(bool isArabic) {
-    if (isArabic) {
-      if (_countryAr.isNotEmpty && _cityAr.isNotEmpty) {
-        return '$_countryAr • $_cityAr';
-      }
-      return _cityAr.isNotEmpty ? _cityAr : 'الموقع الحالي';
-    } else {
-      if (_countryEn.isNotEmpty && _cityEn.isNotEmpty) {
-        return '$_countryEn • $_cityEn';
-      }
-      return _cityEn.isNotEmpty ? _cityEn : 'Current Location';
+    final city = isArabic ? _cityAr : _cityEn;
+    final country = isArabic ? _countryAr : _countryEn;
+    final fallback = isArabic ? 'الموقع الحالي' : 'Current Location';
+
+    // A city-state, or a geocoder that answered with the country as the
+    // locality, otherwise renders as "Singapore • Singapore".
+    if (country.isNotEmpty &&
+        city.isNotEmpty &&
+        country.trim().toLowerCase() != city.trim().toLowerCase()) {
+      return '$country • $city';
     }
+    if (city.isNotEmpty) return city;
+    return country.isNotEmpty ? country : fallback;
   }
 
   /// Get city-only name for notification
@@ -374,6 +376,15 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
     _response = cached.prayerTimes;
     _isFromCache = true;
     _prayerTimesDate = cached.prayerTimesDate;
+    if (_response == null) {
+      // Location known but no times (the cache-schema migration clears them
+      // after an update): recalculate instead of showing a loader forever.
+      _state = PrayerDataState.loading;
+      notifyListeners();
+      final today = DateFormat('yyyy-MM-dd', 'en_US').format(DateTime.now());
+      unawaited(_refreshPrayerTimesOnly(_latitude!, _longitude!, today));
+      return;
+    }
     _state = PrayerDataState.success;
     await _loadPreviousDayTimings();
 
@@ -484,6 +495,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
         madhab: _madhab,
         date: DateTime.now(),
         elevation: _effectiveElevation,
+        isoCountryCode: _isoCountryCode,
         hijriOffsetDays: _hijriOffset,
         highLatitudeRule: _highLatRule,
         adjustments: _adjustments,
@@ -624,13 +636,15 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
       Position? position;
 
       // Try last known position first for instant result — but only a
-      // recent one: a weeks-old fix (possibly from another country) must not
-      // become the home location.
+      // recent, reasonably precise one (as in 3.0.2): Android can hand back a
+      // fix that is hours old from a place the user has since left, which
+      // would silently give prayer times for the wrong location.
       try {
         final last = await Geolocator.getLastKnownPosition();
         if (last != null &&
             DateTime.now().difference(last.timestamp).abs() <
-                const Duration(hours: 6)) {
+                const Duration(minutes: 15) &&
+            last.accuracy <= 5000) {
           position = last;
           debugPrint(
             '[PrayerTimesApiProvider] Using recent last known position',
@@ -684,6 +698,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
           madhab: _madhab,
           date: DateTime.now(),
           elevation: _effectiveElevation,
+          isoCountryCode: _isoCountryCode,
           hijriOffsetDays: _hijriOffset,
           highLatitudeRule: _highLatRule,
           adjustments: _adjustments,
@@ -874,6 +889,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
           madhab: _madhab,
           date: DateTime.now(),
           elevation: _effectiveElevation,
+          isoCountryCode: _isoCountryCode,
           hijriOffsetDays: _hijriOffset,
           highLatitudeRule: _highLatRule,
           adjustments: _adjustments,
@@ -1116,6 +1132,7 @@ class PrayerTimesApiProvider extends ChangeNotifier with WidgetsBindingObserver 
         madhab: newMadhab,
         date: DateTime.now(),
         elevation: 0, // manual city: no GPS altitude → no horizon-dip correction
+        isoCountryCode: newIso,
         hijriOffsetDays: _hijriOffset,
         highLatitudeRule: _highLatRule,
         adjustments: _adjustments,

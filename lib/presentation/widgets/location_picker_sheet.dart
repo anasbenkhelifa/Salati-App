@@ -275,7 +275,9 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
             title: place.cityName.isNotEmpty
                 ? place.cityName
                 : place.displayLabel.split(',').first,
-            subtitle: place.countryName.isNotEmpty ? place.countryName : null,
+            // Region + country, with anything that just repeats the title
+            // stripped — otherwise a city-state read "Singapore / Singapore".
+            subtitle: place.subtitle.isNotEmpty ? place.subtitle : null,
             selected: isSelected,
             onTap: () => _selectPlace(place),
           ),
@@ -372,33 +374,31 @@ class _LocationPickerSheetState extends State<LocationPickerSheet> {
 /// GPS-less onboarding: pick a city from the search sheet instead of
 /// granting location permission. Completes first-run setup fully.
 Future<bool> pickCityAndSetLocation(BuildContext context) async {
+  // Read before the first await — the sheet is an async gap.
+  final isArabic = AppLocaleProvider.of(context).isArabic;
   final result = await LocationPickerSheet.show(context);
   if (result == null || !context.mounted) return false;
 
-  // Resolve both-language names so the location follows the app language
-  final bilingual = await BilingualLocationService().getLocationNames(
-    result.lat,
-    result.lng,
+  // Resolve both-language names so the location follows the app language,
+  // keeping the name the user picked rather than a reverse-geocode guess
+  // (which could turn a town into its province or a neighbouring locality).
+  final names = await BilingualLocationService().resolveForPickedPlace(
+    latitude: result.lat,
+    longitude: result.lng,
+    pickedCity: result.cityName,
+    pickedCountry: result.countryName,
+    isoCountryCode: result.isoCountryCode,
+    searchedInArabic: isArabic,
   );
 
   await PrayerTimesApiProvider.instance.setManualLocation(
     lat: result.lat,
     lng: result.lng,
-    cityAr: (bilingual != null && bilingual.cityAr.isNotEmpty)
-        ? bilingual.cityAr
-        : result.cityName,
-    cityEn: (bilingual != null && bilingual.cityEn.isNotEmpty)
-        ? bilingual.cityEn
-        : result.cityName,
-    countryAr: (bilingual != null && bilingual.countryAr.isNotEmpty)
-        ? bilingual.countryAr
-        : result.countryName,
-    countryEn: (bilingual != null && bilingual.countryEn.isNotEmpty)
-        ? bilingual.countryEn
-        : result.countryName,
-    isoCountryCode: result.isoCountryCode.isNotEmpty
-        ? result.isoCountryCode
-        : (bilingual?.isoCountryCode ?? ''),
+    cityAr: names.cityAr,
+    cityEn: names.cityEn,
+    countryAr: names.countryAr,
+    countryEn: names.countryEn,
+    isoCountryCode: names.isoCountryCode,
   );
   return true;
 }

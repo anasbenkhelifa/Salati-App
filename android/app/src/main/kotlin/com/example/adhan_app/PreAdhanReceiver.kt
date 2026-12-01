@@ -31,8 +31,12 @@ class PreAdhanReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val prayerId = intent.getIntExtra(EXTRA_PRAYER_ID, 0)
         val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "Prayer"
-        val prayerEpoch = intent.getLongExtra(EXTRA_PRAYER_EPOCH, 0L)
+        val armedEpoch = intent.getLongExtra(EXTRA_PRAYER_EPOCH, 0L)
         val now = System.currentTimeMillis()
+        // Count down to the prayer's CURRENT cached time: the reminder may
+        // have been armed before a recalculation moved the prayer (3.0.2).
+        val prayerEpoch = AdhanAlarmScheduler.currentEpochNear(context, prayerId, armedEpoch)
+            ?: armedEpoch
         // A delayed (inexact / OEM-deferred) reminder must not announce
         // "15 minutes to Dhuhr" after Dhuhr has started: use the real
         // remaining time, and drop it if the prayer already began.
@@ -56,6 +60,16 @@ class PreAdhanReceiver : BroadcastReceiver() {
         
         if (!globalEnabled || !prayerEnabled) {
             Log.d(TAG, "Pre-adhan disabled, skipping notification")
+            return
+        }
+
+        // Far more time left than this reminder's window: the prayer moved
+        // later after it was armed. The scheduler has armed the right one.
+        val window = try {
+            prefs.getLong("flutter.pre_adhan_minutes_$prayerKey", 15L).toInt()
+        } catch (_: Exception) { 15 }
+        if (prayerEpoch > 0 && minutesUntil > window + 5) {
+            Log.d(TAG, "Pre-adhan for $prayerName is $minutesUntil min out (window $window), skipping")
             return
         }
         

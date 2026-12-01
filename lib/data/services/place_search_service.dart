@@ -104,12 +104,14 @@ class PlaceSearchService {
     final results = data
         .map((json) => PlaceResult.fromNominatim(json as Map<String, dynamic>))
         .where((place) => place.lat != 0 || place.lng != 0)
+        .where((place) => place.cityName.trim().isNotEmpty)
         .map(
           (place) => PlaceResult(
             lat: place.lat,
             lng: place.lng,
             cityName: westernDigits(place.cityName),
             countryName: westernDigits(place.countryName),
+            region: westernDigits(place.region),
             isoCountryCode: place.isoCountryCode,
             displayLabel: westernDigits(place.displayLabel),
           ),
@@ -117,14 +119,17 @@ class PlaceSearchService {
         .toList();
 
     final unique = dedupePlaces(results);
-    debugPrint('[PlaceSearchService] Found ${unique.length} results');
+    debugPrint('[PlaceSearchService] Found ${unique.length} results '
+        '(${results.length} raw)');
     return unique;
   }
 
   /// Nominatim often returns one town several times (its boundary, its
   /// centre node, its administrative area), which the picker showed as
   /// identical rows ("Paris, France" ×3). Keep the first (most relevant) of
-  /// results with the same name and country that lie within ~50 km of it.
+  /// results with the same name and country that lie within ~50 km of it,
+  /// or that name the same region. Same-named towns in other regions stay
+  /// (their subtitle shows the region: "Paris, Texas" vs "Paris, Kentucky").
   @visibleForTesting
   static List<PlaceResult> dedupePlaces(List<PlaceResult> places) {
     const maxDegrees = 0.5;
@@ -135,8 +140,9 @@ class PlaceSearchService {
         (k) =>
             norm(k.cityName) == norm(p.cityName) &&
             norm(k.countryName) == norm(p.countryName) &&
-            (k.lat - p.lat).abs() < maxDegrees &&
-            (k.lng - p.lng).abs() < maxDegrees,
+            ((norm(k.region).isNotEmpty && norm(k.region) == norm(p.region)) ||
+                ((k.lat - p.lat).abs() < maxDegrees &&
+                    (k.lng - p.lng).abs() < maxDegrees)),
       );
       if (!duplicate) kept.add(p);
     }

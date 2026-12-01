@@ -67,6 +67,15 @@ class UpdateService {
     }
   }
 
+  /// The newest version Remote Config advertises, or empty when unset.
+  static String latestVersion() {
+    try {
+      return FirebaseRemoteConfig.instance.getString(_latestVersionKey).trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// Direct APK download URL (Remote Config, falling back to the R2 mirror).
   static String getApkUrl() {
     try {

@@ -85,6 +85,8 @@ class PrayerTimesCacheService {
   static const _keyMadhabId = 'cached_madhab_id';
   static const _keyUpdatedAt = 'cached_updated_at';
   static const _keyIsoCountry = 'cached_iso_country';
+  // Where 3.0.2 stored the same value (read once by the v3 migration).
+  static const _keyLegacyIsoCountry302 = 'cached_iso_country_code';
   static const _keyIsManualMadhab = 'cached_is_manual_madhab';
 
   /// Horizon-dip (altitude) correction from GPS altitude. Off by default:
@@ -107,7 +109,8 @@ class PrayerTimesCacheService {
   // migration block in migrateIfNeeded() so a returning user's stale cache is
   // remapped/cleared instead of silently breaking.
   static const _keySchemaVersion = 'cache_schema_version';
-  static const int _currentSchemaVersion = 1;
+  // 1 = up to 3.0.1 (and this rewrite before the merge), 2 = 3.0.2.
+  static const int _currentSchemaVersion = 3;
 
   SharedPreferences? _prefs;
 
@@ -129,6 +132,27 @@ class PrayerTimesCacheService {
     // stored == 0 → fresh install or a pre-versioning build; nothing to migrate
     // yet. Future format changes add `if (stored < N) { ...remap/clear... }`
     // blocks here, in order, before stamping the current version.
+
+    if (stored > 0 && stored < 3) {
+      // v3: prayer times are now computed as UTC instants, with the
+      // country-aware timezone fix (Algiers was treated as Europe/Madrid) and
+      // the new high-latitude / per-prayer options. Every cached time —
+      // including the window the native alarm scheduler reads — came from
+      // older code, so drop it and recalculate rather than keep wrong times.
+      await prefs.remove(_keyPrayerTimesJson);
+      await prefs.remove(_keyPrayerTimesByDate);
+      await prefs.remove(_keyPrayerTimesDate);
+      debugPrint('[PrayerTimesCacheService] v3: cleared cached prayer times');
+    }
+    if (stored == 2) {
+      // 3.0.2 kept the location's country under another key: carry it over
+      // (it drives the timezone and the automatic calculation method).
+      final legacyIso = prefs.getString(_keyLegacyIsoCountry302) ?? '';
+      if (legacyIso.isNotEmpty &&
+          (prefs.getString(_keyIsoCountry) ?? '').isEmpty) {
+        await prefs.setString(_keyIsoCountry, legacyIso.toUpperCase());
+      }
+    }
     debugPrint('[PrayerTimesCacheService] cache schema $stored -> '
         '$_currentSchemaVersion');
     await prefs.setInt(_keySchemaVersion, _currentSchemaVersion);

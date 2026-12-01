@@ -24,6 +24,9 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         const val MECCA_ADHAN = "assets/audio/adhan.mp3"
         // Alarms delivered later than this are treated as missed (no audio)
         private const val LATE_THRESHOLD_MS = 10 * 60 * 1000L
+        // An alarm firing this long before the prayer's current cached time
+        // was armed for an outdated time (see onReceive)
+        private const val EARLY_TOLERANCE_MS = 2 * 60 * 1000L
         const val MEDINA_ADHAN = "assets/audio/medina_adhan.mp3"
         private const val KEY_LAST_FIRED_OCCURRENCE = AdhanAlarmScheduler.KEY_LAST_FIRED_OCCURRENCE
         // When the last real (non-test) prayer alarm was delivered (diagnostics)
@@ -50,6 +53,24 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         if (prayerId < 0 || prayerName.isEmpty()) {
             Log.e(TAG, "Invalid alarm data, ignoring")
             return
+        }
+
+        // A leftover alarm armed for a time the cache no longer has (the
+        // prayer moved later after a recalculation) must not play early — and
+        // must NOT mark the occurrence as handled: the scheduler skips the
+        // last fired occurrence, so the real adhan would be dropped (the
+        // 3.0.2 "missed adhan" fault). Re-arm instead. Every alarm API used
+        // here fires at or after its trigger, so a genuine alarm is never
+        // more than clock-skew early.
+        if (occurrenceKey.isNotEmpty() && !occurrenceKey.startsWith("TEST_") &&
+            scheduledTime > 0) {
+            val current = AdhanAlarmScheduler.currentEpochNear(context, prayerId, scheduledTime)
+            val early = if (current != null) current - System.currentTimeMillis() else 0L
+            if (early > EARLY_TOLERANCE_MS) {
+                Log.w(TAG, "Stale alarm for $prayerName: prayer now ${early / 60000} min away - re-arming")
+                AdhanAlarmScheduler.scheduleNextAlarm(context)
+                return
+            }
         }
 
         // Deduplicate: an occurrence must only be handled once (e.g. an inexact

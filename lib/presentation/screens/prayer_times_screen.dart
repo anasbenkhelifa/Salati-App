@@ -910,32 +910,26 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     final toast = _showGpsToast(overlay);
     var success = false;
     try {
-      // The Nominatim search result is in the current UI language only.
-      // Resolve the picked coordinates in BOTH languages so the header
-      // keeps following the app language afterwards.
-      final bilingual = await BilingualLocationService().getLocationNames(
-        result.lat,
-        result.lng,
+      // The Nominatim search result is in the current UI language only, so
+      // resolve the other language too — without letting it override the name
+      // the user actually picked.
+      final names = await BilingualLocationService().resolveForPickedPlace(
+        latitude: result.lat,
+        longitude: result.lng,
+        pickedCity: result.cityName,
+        pickedCountry: result.countryName,
+        isoCountryCode: result.isoCountryCode,
+        searchedInArabic: isArabic,
       );
 
       success = await _provider.setManualLocation(
         lat: result.lat,
         lng: result.lng,
-        cityAr: (bilingual != null && bilingual.cityAr.isNotEmpty)
-            ? bilingual.cityAr
-            : result.cityName,
-        cityEn: (bilingual != null && bilingual.cityEn.isNotEmpty)
-            ? bilingual.cityEn
-            : result.cityName,
-        countryAr: (bilingual != null && bilingual.countryAr.isNotEmpty)
-            ? bilingual.countryAr
-            : result.countryName,
-        countryEn: (bilingual != null && bilingual.countryEn.isNotEmpty)
-            ? bilingual.countryEn
-            : result.countryName,
-        isoCountryCode: result.isoCountryCode.isNotEmpty
-            ? result.isoCountryCode
-            : (bilingual?.isoCountryCode ?? ''),
+        cityAr: names.cityAr,
+        cityEn: names.cityEn,
+        countryAr: names.countryAr,
+        countryEn: names.countryEn,
+        isoCountryCode: names.isoCountryCode,
       );
       toast.city.value = _provider.getCityOnly(isArabic);
     } catch (e) {
