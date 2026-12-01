@@ -196,7 +196,14 @@ class _TasbihSheetState extends State<TasbihSheet> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    ConstrainedBox(
+                    // The free counter has no target: show "no limit" and
+                    // dim the control instead of a selected 33 that does
+                    // nothing.
+                    IgnorePointer(
+                      ignoring: s.phrase == TasbihPhrase.free,
+                      child: Opacity(
+                        opacity: s.phrase == TasbihPhrase.free ? 0.45 : 1,
+                        child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 340),
                       child: LiquidSegmented<int>(
                         key: const ValueKey('tasbihTargetPicker'),
@@ -210,13 +217,16 @@ class _TasbihSheetState extends State<TasbihSheet> {
                                   : westernDigits('$target'),
                             ),
                         ],
-                        selected: s.target,
+                        selected:
+                            s.phrase == TasbihPhrase.free ? 0 : s.target,
                         // Only called for a different target: re-tapping
                         // the selected one never wipes the count
                         onChanged: (target) {
                           HapticFeedback.selectionClick();
                           _set(_state.withTarget(target));
                         },
+                      ),
+                    ),
                       ),
                     ),
                     const SizedBox(height: 8),

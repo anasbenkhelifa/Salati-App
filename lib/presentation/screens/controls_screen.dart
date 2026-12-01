@@ -28,6 +28,7 @@ import '../widgets/reliability_banner.dart';
 import 'dart:io' show Platform;
 import 'package:device_info_plus/device_info_plus.dart';
 import 'reliability_screen.dart';
+import '../../data/services/reliability_service.dart';
 
 /// Controls screen with full-screen notification, compass haptics, and theme settings
 class ControlsScreen extends StatefulWidget {
@@ -520,7 +521,11 @@ class _ControlsScreenState extends State<ControlsScreen> {
     if (!status.hasChecked || status.report == null) {
       return t(context, 'relTileSubtitle');
     }
-    final n = status.issues.length;
+    // Tips (info) are advice, not problems: counting them made the row say
+    // "1 thing needs review" forever on Samsung/Xiaomi phones.
+    final n = status.issues
+        .where((i) => i.severity != ReliabilitySeverity.info)
+        .length;
     if (n == 0) return t(context, 'relAllGood');
     if (n == 1) return westernDigits(t(context, 'relOneIssue'));
     return westernDigits(tf(context, 'relIssuesFound', {'n': n}));

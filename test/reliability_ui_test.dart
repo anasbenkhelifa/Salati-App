@@ -67,7 +67,8 @@ void main() {
     await settle(tester);
 
     expect(find.text('Adhan reliability'), findsOneWidget);
-    expect(find.text('4 things to check'), findsOneWidget);
+    // 4 findings, but the phone-maker tip is advice and isn't counted
+    expect(find.text('3 things to check'), findsOneWidget);
     expect(find.text('Xiaomi'), findsOneWidget);
     expect(find.text('170'), findsOneWidget);
 
@@ -216,7 +217,7 @@ void main() {
     );
     await tester.ensureVisible(tile);
     await settle(tester);
-    expect(find.text('4 things to check'), findsOneWidget);
+    expect(find.text('3 things to check'), findsOneWidget);
     await tester.tap(tile);
     await settle(tester);
     expect(find.byType(ReliabilityScreen), findsOneWidget);

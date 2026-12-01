@@ -258,7 +258,15 @@ class _ReliabilityScreenState extends State<ReliabilityScreen> {
     );
   }
 
-  Widget _buildStatusCard(BuildContext context, List<ReliabilityIssue> issues) {
+  Widget _buildStatusCard(
+    BuildContext context,
+    List<ReliabilityIssue> allIssues,
+  ) {
+    // Only real problems count towards the verdict; tips (info) are still
+    // listed below but no longer make it read "needs review" forever.
+    final issues = allIssues
+        .where((i) => i.severity != ReliabilitySeverity.info)
+        .toList();
     final ok = issues.isEmpty;
     final worst = ok ? null : issues.first.severity;
     final color = ok ? AppTheme.currentSuccess : _severityColor(worst!);

@@ -240,20 +240,25 @@ class _HomeScreenState extends State<HomeScreen>
               child: Column(
                 children: [
                   header,
-                  // 120dp, not 180: with the date chip on its own line
-                  // (small phone, large text) a 180dp clock pushed the
-                  // dashboard below the fold.
-                  if (constraints.maxHeight >= 300 && !showsError)
-                    SizedBox(height: 120, child: clockFace)
-                  else
-                    const SizedBox(height: 12),
+                  const SizedBox(height: 12),
                   dashboard,
+                  // Below the prayer card, and only when there is room: on
+                  // short panels the clock is decoration, the card is not.
+                  if (constraints.maxHeight >= 300 && !showsError)
+                    SizedBox(height: 120, child: clockFace),
                 ],
               ),
             );
           }
+          // The next prayer is what people open the app for: it sits right
+          // under the time, and the analog clock takes whatever is left.
           return Column(
-            children: [header, Expanded(child: clockFace), dashboard],
+            children: [
+              header,
+              const SizedBox(height: 14),
+              dashboard,
+              Expanded(child: clockFace),
+            ],
           );
         },
       ),
@@ -438,76 +443,105 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Widget _buildPrayerStatusRow(_PrayerStatus prayerStatus) {
-    return Row(
+    final since = prayerStatus.sinceText;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        // Start side: prayer name and time
-        Flexible(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                prayerStatus.prayerName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: AppTheme.currentTextPrimary,
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
+        Text(
+          t(context, 'nextPrayerLabel'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: AppTheme.currentTextMuted,
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            // Start side: prayer name and time
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    prayerStatus.prayerName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: AppTheme.currentTextPrimary,
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                      height: 1.15,
+                    ),
+                  ),
+                  Text(
+                    prayerStatus.prayerTime,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: AppTheme.currentTextSecondary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+
+            // End side: countdown (FittedBox: shrinks instead of overflowing
+            // on narrow screens / large system fonts)
+            Flexible(
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  // One run in one font, so the sign sits on the digits'
+                  // baseline; LTR so "-01:23" isn't reordered in Arabic
+                  child: Text(
+                    '${prayerStatus.countdownSign}${prayerStatus.countdownTime}',
+                    textDirection: TextDirection.ltr,
+                    maxLines: 1,
+                    style: AppTheme.displayDigits(
+                      fontSize: 36,
+                      color: prayerStatus.color,
+                      letterSpacing: 1,
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                prayerStatus.prayerTime,
-                maxLines: 1,
-                style: TextStyle(
-                  color: AppTheme.currentTextSecondary.withValues(alpha: 0.7),
-                  fontSize: 16,
-                  fontWeight: FontWeight.w500,
+            ),
+          ],
+        ),
+        if (since != null) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Icon(
+                Icons.check_circle_rounded,
+                size: 15,
+                color: AppTheme.currentSuccess,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  since,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppTheme.currentSuccess,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
             ],
           ),
-        ),
-        const SizedBox(width: 12),
-
-        // End side: countdown (FittedBox: shrinks instead of overflowing on
-        // narrow screens / large system fonts)
-        Flexible(
-          child: Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Directionality(
-                // "- 01:23" must not be reordered by RTL text
-                textDirection: TextDirection.ltr,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      prayerStatus.countdownSign,
-                      style: TextStyle(
-                        color: prayerStatus.color.withValues(alpha: 0.7),
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      prayerStatus.countdownTime,
-                      style: AppTheme.displayDigits(
-                        fontSize: 32,
-                        color: prayerStatus.color,
-                        letterSpacing: 1,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
+        ],
       ],
     );
   }
@@ -536,22 +570,23 @@ class _HomeScreenState extends State<HomeScreen>
     final bool isGraceWindow =
         now.difference(last.time).inMinutes < _graceWindowMinutes;
 
+    // Always the NEXT prayer and the time left, like the Prayer times list
+    // (showing "Maghrib +06:44" here while that list counted down to Isha
+    // made the two screens disagree). The prayer that has just begun is a
+    // short note under it for the grace window.
+    String? sinceText;
     if (isGraceWindow) {
-      // Grace window: counting UP from last prayer
-      final parts = formatCountdownParts(now.difference(last.time), sign: '+');
-      return _PrayerStatus(
-        prayerName: getPrayerName(context, last.index),
-        prayerTime: formatPrayerClock(
-          context,
-          time: _prayerProvider.locationWallClock(last.time),
-        ),
-        countdownSign: parts.sign,
-        countdownTime: parts.time,
-        color: AppTheme.currentSuccess, // Calm green
-      );
+      final minutes = now.difference(last.time).inMinutes;
+      sinceText = minutes < 1
+          ? tf(context, 'prayerBeganNow', {
+              'prayer': getPrayerName(context, last.index),
+            })
+          : westernDigits(tf(context, 'prayerBeganMinutesAgo', {
+              'prayer': getPrayerName(context, last.index),
+              'minutes': minutes,
+            }));
     }
 
-    // Normal countdown to next prayer
     final remaining = next.time.difference(now);
     final parts = formatCountdownParts(remaining, sign: '-');
     return _PrayerStatus(
@@ -566,6 +601,7 @@ class _HomeScreenState extends State<HomeScreen>
       color: remaining.inMinutes < _warningMinutes
           ? AppTheme.currentDanger
           : AppTheme.currentActiveGlow,
+      sinceText: sinceText,
     );
   }
 
@@ -942,11 +978,15 @@ class _PrayerStatus {
   final String countdownTime;
   final Color color;
 
+  /// "Maghrib began 6 min ago" during the grace window, else null.
+  final String? sinceText;
+
   _PrayerStatus({
     required this.prayerName,
     required this.prayerTime,
     required this.countdownSign,
     required this.countdownTime,
     required this.color,
+    this.sinceText,
   });
 }
