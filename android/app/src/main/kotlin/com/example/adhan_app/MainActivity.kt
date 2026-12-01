@@ -123,15 +123,14 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATER_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "installerPackage" -> result.success(installerPackage())
-                "isSelfUpdateSupported" -> {
-                    // Never for store installs (Play forbids self-updating;
-                    // the store delivers updates) and only when this build
-                    // declares REQUEST_INSTALL_PACKAGES (Play builds don't).
-                    val installer = installerPackage()
-                    val fromStore = installer in setOf(
-                        "com.android.vending", "com.google.android.feedback"
+                "isSelfUpdateSupported" -> result.success(SelfUpdate.isSupported(this))
+                // Same package, same signing key, newer version — checked
+                // before the system installer is asked (null = OK)
+                "checkDownloadedApk" -> {
+                    val path = call.argument<String>("path")
+                    result.success(
+                        if (path == null) "unreadable" else SelfUpdate.checkDownloadedApk(this, path)
                     )
-                    result.success(!fromStore && declaresPermission(android.Manifest.permission.REQUEST_INSTALL_PACKAGES))
                 }
                 "canRequestPackageInstalls" -> {
                     result.success(

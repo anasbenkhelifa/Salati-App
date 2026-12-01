@@ -152,6 +152,21 @@ class ApkUpdateService {
     }
   }
 
+  /// Checks the downloaded APK natively before installing: same package,
+  /// same signing key, newer version code. Returns null when it can update
+  /// this install, else "unreadable", "package", "signature" or "version".
+  /// A wrong APK would otherwise fail in the system installer with a vague
+  /// "App not installed".
+  static Future<String?> checkDownloadedApk(String path) async {
+    try {
+      return await _channel
+          .invokeMethod<String>('checkDownloadedApk', {'path': path});
+    } catch (e) {
+      debugPrint('[ApkUpdateService] checkDownloadedApk failed: $e');
+      return null; // older native side: let the installer decide
+    }
+  }
+
   /// Hands the APK to the system installer.
   static Future<bool> installApk(String path) async {
     try {

@@ -503,7 +503,11 @@ object AdhanAlarmScheduler {
         // Keep a Direct Boot copy so a locked reboot can re-arm these
         NativePrefs.mirrorForDirectBoot(context)
         // Daily check that refills the prayer cache if the app goes unopened
-        if (NativePrefs.isUserUnlocked(context)) BackgroundRefreshJob.ensureScheduled(context)
+        if (NativePrefs.isUserUnlocked(context)) {
+            BackgroundRefreshJob.ensureScheduled(context)
+            // Daily update check while the app isn't opened (sideload only)
+            UpdateCheckJob.ensureScheduled(context)
+        }
         return scheduled
     }
 

@@ -24,6 +24,9 @@ import 'firebase_options.dart';
 import 'data/services/analytics_service.dart';
 import 'data/services/push_notification_service.dart';
 import 'services/update_service.dart';
+import 'services/update_notifier.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'data/services/notification_service.dart';
 import 'presentation/widgets/ui_settings.dart';
 
@@ -42,6 +45,43 @@ Future<void> backgroundRefreshMain() async {
     ok = await refreshPrayerCacheFromSavedSettings();
   } finally {
     await channel.invokeMethod('done', ok);
+  }
+}
+
+/// Headless entry point for the daily update check (UpdateCheckJob.kt).
+///
+/// The in-app check runs only when the app is opened, and many people never
+/// open it (the adhan works on its own). This reads Remote Config and posts
+/// the "update available" notification once per version, in the user's
+/// language. Tapping it opens the app straight into the download.
+@pragma('vm:entry-point')
+Future<void> backgroundUpdateCheckMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+  const channel = MethodChannel('com.example.adhan_app/update_check');
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    ).timeout(const Duration(seconds: 15));
+    final plugin = FlutterLocalNotificationsPlugin();
+    await plugin.initialize(const InitializationSettings(
+      android: AndroidInitializationSettings('ic_stat_adhan'),
+    ));
+    final prefs = await SharedPreferences.getInstance();
+    final lang = prefs.getString('app_language') ?? 'ar';
+    final info = await UpdateNotifier(plugin)
+        .checkAndNotify(languageCode: lang)
+        .timeout(const Duration(seconds: 40));
+    // print, not debugPrint: debugPrint is throttled and the engine is
+    // destroyed right after "done", which would drop the line
+    // ignore: avoid_print
+    print('[backgroundUpdateCheck] latest='
+        '${UpdateService.latestVersion()} available=${info.available}');
+  } catch (e) {
+    // ignore: avoid_print
+    print('[backgroundUpdateCheck] failed: $e');
+  } finally {
+    await channel.invokeMethod('done');
   }
 }
 

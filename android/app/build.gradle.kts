@@ -1,5 +1,7 @@
 import java.io.FileInputStream
 import java.util.Properties
+import java.security.KeyStore
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -102,6 +104,26 @@ flutter {
     source = "../.."
 }
 
+/** SHA-256 of the release signing certificate, from key.properties. */
+fun releaseCertSha256(): String {
+    val ks = KeyStore.getInstance("PKCS12")
+    val file = rootProject.file(keystoreProperties["storeFile"] as String)
+    val pass = (keystoreProperties["storePassword"] as String).toCharArray()
+    val loaded = try {
+        file.inputStream().use { ks.load(it, pass) }
+        ks
+    } catch (e: Exception) {
+        // Older JKS-format keystores
+        KeyStore.getInstance("JKS").also { jks ->
+            file.inputStream().use { jks.load(it, pass) }
+        }
+    }
+    val cert = loaded.getCertificate(keystoreProperties["keyAlias"] as String)
+        ?: throw GradleException("Key alias in android/key.properties is not in the keystore.")
+    return MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+        .joinToString("") { "%02x".format(it) }
+}
+
 // Version codes. Flutter adds 2000 to arm64 --split-per-abi APKs (pubspec +8
 // installs as 2008) but nothing to universal APKs or app bundles. Installed
 // copies are on 2007+, so a universal or Play build numbered 8 would be a
@@ -127,6 +149,26 @@ gradle.taskGraph.whenReady {
                 "Build with --split-per-abi, or pass --build-number=<2000 + N> " +
                 "(see RELEASING.md)."
         )
+    }
+    // Every release must carry the SAME signing certificate as the copies
+    // people have installed, or Android refuses the update ("App not
+    // installed" / "conflicts with an existing package") and the only way
+    // out is uninstalling, which deletes the prayer journal. key.properties
+    // pointing at the wrong keystore or alias is caught here, at build time.
+    if (buildsRelease && releaseSigned) {
+        val expected = (project.findProperty("salati.releaseCertSha256") as String?)
+            ?.lowercase()?.replace(":", "")?.trim()
+        if (!expected.isNullOrEmpty()) {
+            val actual = releaseCertSha256()
+            if (actual != expected) {
+                throw GradleException(
+                    "The release keystore in android/key.properties is not Salati's release " +
+                        "key (certificate SHA-256 $actual, expected $expected). An APK signed " +
+                        "with it could not update installed copies. Use the original " +
+                        "upload-keystore.jks (see RELEASING.md)."
+                )
+            }
+        }
     }
     if (buildsRelease && !releaseSigned && !project.hasProperty("allowDebugSigning")) {
         throw GradleException(

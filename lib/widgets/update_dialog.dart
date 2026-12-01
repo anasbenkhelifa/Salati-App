@@ -136,6 +136,17 @@ class _UpdateDialogState extends State<_UpdateDialog>
       return;
     }
 
+    // Same package, same signing key, newer version — or Android would
+    // refuse it with a vague "App not installed"
+    final problem = await ApkUpdateService.checkDownloadedApk(path);
+    if (!mounted) return;
+    if (problem != null) {
+      debugPrint('[UpdateDialog] Downloaded APK rejected: $problem');
+      _integrityFailed = true;
+      setState(() => _phase = _Phase.error);
+      return;
+    }
+
     // Only launch the installer in the foreground; otherwise defer to resume
     if (_foreground) {
       _install(path);

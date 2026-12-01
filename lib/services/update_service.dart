@@ -129,7 +129,8 @@ class UpdateService {
       final changelog = rc.getString(_changelogKey).trim();
       if (latest.isEmpty) return UpdateInfo.none;
 
-      final current = (await PackageInfo.fromPlatform()).version.trim();
+      final pkg = await PackageInfo.fromPlatform();
+      final current = '${pkg.version.trim()}+${pkg.buildNumber.trim()}';
 
       final available =
           _isNewer(remote: latest, installed: current);
@@ -152,20 +153,38 @@ class UpdateService {
   static Future<bool> isUpdateAvailable() async =>
       (await checkForUpdate()).available;
 
+  /// Compares "x.y.z" or "x.y.z+build". When the remote names a build
+  /// number and the versions are equal, the build decides — so a fix release
+  /// of the same version (3.0.3+9 → 3.0.3+10) is still offered.
+  @visibleForTesting
+  static bool isNewer({required String remote, required String installed}) =>
+      _isNewer(remote: remote, installed: installed);
+
   static bool _isNewer({
     required String remote,
     required String installed,
   }) {
+    final rParts = remote.trim().split('+');
+    final iParts = installed.trim().split('+');
+    final cmp = _compareVersion(rParts[0], iParts[0]);
+    if (cmp != 0) return cmp > 0;
+    if (rParts.length < 2) return false;
+    final rb = int.tryParse(_digitsOnly(rParts[1])) ?? 0;
+    final ib = iParts.length < 2 ? 0 : int.tryParse(_digitsOnly(iParts[1])) ?? 0;
+    return rb > ib;
+  }
+
+  static int _compareVersion(String remote, String installed) {
     final r = remote.split('.');
     final i = installed.split('.');
     final n = r.length > i.length ? r.length : i.length;
     for (int k = 0; k < n; k++) {
       final rp = k < r.length ? int.tryParse(_digitsOnly(r[k])) ?? 0 : 0;
       final ip = k < i.length ? int.tryParse(_digitsOnly(i[k])) ?? 0 : 0;
-      if (rp > ip) return true;
-      if (rp < ip) return false;
+      if (rp > ip) return 1;
+      if (rp < ip) return -1;
     }
-    return false;
+    return 0;
   }
 
   static String _digitsOnly(String input) {

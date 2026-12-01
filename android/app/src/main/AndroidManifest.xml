@@ -101,6 +101,13 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- Daily update check while the app isn't opened (headless Flutter
+             engine; not scheduled for store installs) -->
+        <service
+            android:name=".UpdateCheckJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- BroadcastReceiver to restart notification if dismissed -->
         <receiver
             android:name=".NotificationDismissReceiver"
