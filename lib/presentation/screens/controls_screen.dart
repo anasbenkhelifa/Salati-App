@@ -49,6 +49,8 @@ class _ControlsScreenState extends State<ControlsScreen> {
   int _liveNotifMode = 1;
   bool _liveUpdateEnabled = false;
   bool _supportsLiveUpdates = false;
+  bool _widgetMaterialYou = false;
+  bool _supportsMaterialYou = false;
 
   @override
   void initState() {
@@ -88,14 +90,19 @@ class _ControlsScreenState extends State<ControlsScreen> {
         _journalEnabled = prefs.getBool('prayer_journal_enabled') ?? true;
         _liveNotifMode = prefs.getInt('live_notification_mode') ?? 1;
         _liveUpdateEnabled = prefs.getBool('live_update_enabled') ?? false;
+        _widgetMaterialYou = prefs.getBool('widget_material_you') ?? false;
       });
     }
     // Live Updates exist from Android 16 (API 36)
     try {
       if (Platform.isAndroid) {
         final info = await DeviceInfoPlugin().androidInfo;
-        if (mounted && info.version.sdkInt >= 36) {
-          setState(() => _supportsLiveUpdates = true);
+        if (mounted) {
+          setState(() {
+            _supportsLiveUpdates = info.version.sdkInt >= 36;
+            // Material You (dynamic colour) widgets exist from Android 12
+            _supportsMaterialYou = info.version.sdkInt >= 31;
+          });
         }
       }
     } catch (_) {}
@@ -295,6 +302,25 @@ class _ControlsScreenState extends State<ControlsScreen> {
                               await prefs.setBool('live_update_enabled', val);
                               await ForegroundServiceBridge
                                   .refreshNotification();
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                        // Android 12+: widgets in wallpaper (Material You) colours
+                        if (_supportsMaterialYou) ...[
+                          AppOptionTile.toggle(
+                            icon: Icons.palette_outlined,
+                            title: t(context, 'widgetMaterialYou'),
+                            subtitle: t(context, 'widgetMaterialYouDesc'),
+                            value: _widgetMaterialYou,
+                            onChanged: (val) async {
+                              HapticFeedback.selectionClick();
+                              setState(() => _widgetMaterialYou = val);
+                              final prefs =
+                                  await SharedPreferences.getInstance();
+                              await prefs.setBool('widget_material_you', val);
+                              // Redraws every widget size
+                              await AdhanAlarmService.scheduleAllAlarms();
                             },
                           ),
                           const SizedBox(height: 12),

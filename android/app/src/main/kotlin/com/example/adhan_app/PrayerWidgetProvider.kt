@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
@@ -23,13 +24,18 @@ internal class WidgetModel(
     val nextEpoch: Long,
     /** The day containing the next prayer (after Isha that's tomorrow). */
     val day: AdhanAlarmScheduler.PrayerDay?,
-    val hasCache: Boolean
+    val hasCache: Boolean,
+    /** Material You colours (Android 12+, opted in from the app). */
+    val you: Boolean = false
 ) {
     val isArabic get() = lang == "ar"
 
     companion object {
         fun compute(context: Context): WidgetModel {
-            val lang = NativePrefs.flutter(context).getString("flutter.app_language", "ar") ?: "ar"
+            val prefs = NativePrefs.flutter(context)
+            val lang = prefs.getString("flutter.app_language", "ar") ?: "ar"
+            val you = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                prefs.getBoolean("flutter.widget_material_you", false)
             val now = System.currentTimeMillis()
             val occ = AdhanAlarmScheduler.nextOccurrences(context, now)
             var next = -1
@@ -38,8 +44,8 @@ internal class WidgetModel(
                 if (next < 0 || o.second < occ[next]!!.second) next = i
             }
             val hasCache = next >= 0 || AdhanAlarmScheduler.getPrayerDay(context, Calendar.getInstance()) != null
-            return if (next < 0) WidgetModel(lang, -1, 0L, null, hasCache)
-            else WidgetModel(lang, next, occ[next]!!.second, occ[next]!!.first, hasCache)
+            return if (next < 0) WidgetModel(lang, -1, 0L, null, hasCache, you)
+            else WidgetModel(lang, next, occ[next]!!.second, occ[next]!!.first, hasCache, you)
         }
     }
 }
@@ -49,6 +55,37 @@ internal object WidgetRender {
     const val GOLD = 0xFFF0C97E.toInt()
     const val SOFT_WHITE = 0x99FFFFFF.toInt()
     const val WHITE = 0xFFFFFFFF.toInt()
+    const val GOLD_SOFT = 0xB3F0C97E.toInt()
+
+    /** Text colour roles, mapped to the lapis palette or to Material You. */
+    enum class Role(val argb: Int, val res: Int) {
+        PRIMARY(WHITE, R.color.widget_you_primary),
+        SECONDARY(SOFT_WHITE, R.color.widget_you_secondary),
+        ACCENT(GOLD, R.color.widget_you_accent),
+        ACCENT_SOFT(GOLD_SOFT, R.color.widget_you_accent_soft)
+    }
+
+    /**
+     * Colour a text view. Material You colours are passed as resources so
+     * the launcher resolves them itself: they follow wallpaper and dark-mode
+     * changes without the app having to redraw the widget.
+     */
+    fun color(v: RemoteViews, id: Int, role: Role, m: WidgetModel) {
+        if (m.you && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            v.setColor(id, "setTextColor", role.res)
+        } else {
+            v.setTextColor(id, role.argb)
+        }
+    }
+
+    /** Fixed texts of a layout (lapis colours already come from the XML). */
+    private fun colorStatic(v: RemoteViews, m: WidgetModel, vararg pairs: Pair<Int, Role>) {
+        if (!m.you) return
+        for ((id, role) in pairs) color(v, id, role, m)
+    }
+
+    private fun highlight(m: WidgetModel) =
+        if (m.you) R.drawable.widget_next_col_you else R.drawable.widget_next_col
 
     private val keys = arrayOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
     private val namesAr = arrayOf("الفجر", "الظهر", "العصر", "المغرب", "العشاء")
@@ -84,6 +121,11 @@ internal object WidgetRender {
             if (m.isArabic) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         )
         views.setOnClickPendingIntent(R.id.widget_root, Compat.openAppPendingIntent(context, 0))
+        if (m.you) {
+            views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_background_you)
+            views.setInt(R.id.countdown_chrono, "setBackgroundResource", R.drawable.widget_pill_you)
+            color(views, R.id.countdown_chrono, Role.ACCENT, m)
+        }
         val diff = m.nextEpoch - System.currentTimeMillis()
         if (m.nextIndex >= 0 && diff > 0) {
             // Ticks by itself in the launcher: base = uptime at the prayer
@@ -128,6 +170,10 @@ internal object WidgetRender {
     fun medium(context: Context, m: WidgetModel): RemoteViews {
         val v = RemoteViews(context.packageName, R.layout.prayer_widget)
         common(context, v, m)
+        colorStatic(
+            v, m, R.id.next_prayer_label to Role.ACCENT_SOFT, R.id.hijri_date to Role.SECONDARY,
+            R.id.prayer_name to Role.PRIMARY, R.id.prayer_time to Role.ACCENT
+        )
         v.setTextViewText(R.id.hijri_date, hijri(context, m.isArabic))
         val day = m.day
         v.setTextViewText(R.id.next_prayer_label, nextLabel(m.lang, day?.isProjected == true))
@@ -144,9 +190,9 @@ internal object WidgetRender {
             val isNext = i == m.nextIndex
             v.setTextViewText(nameIds[i], prayerName(i, m.lang))
             v.setTextViewText(timeIds[i], TimeLabels.format(context, day.labels[i], m.lang, withPeriod = false))
-            v.setTextColor(nameIds[i], if (isNext) GOLD else SOFT_WHITE)
-            v.setTextColor(timeIds[i], if (isNext) GOLD else WHITE)
-            v.setInt(colIds[i], "setBackgroundResource", if (isNext) R.drawable.widget_next_col else 0)
+            color(v, nameIds[i], if (isNext) Role.ACCENT else Role.SECONDARY, m)
+            color(v, timeIds[i], if (isNext) Role.ACCENT else Role.PRIMARY, m)
+            v.setInt(colIds[i], "setBackgroundResource", if (isNext) highlight(m) else 0)
         }
         v.setTextViewText(R.id.prayer_emoji, emoji(m.nextIndex))
         v.setTextViewText(R.id.prayer_name, prayerName(m.nextIndex, m.lang))
@@ -158,6 +204,10 @@ internal object WidgetRender {
     fun small(context: Context, m: WidgetModel): RemoteViews {
         val v = RemoteViews(context.packageName, R.layout.prayer_widget_small)
         common(context, v, m)
+        colorStatic(
+            v, m, R.id.next_prayer_label to Role.ACCENT_SOFT,
+            R.id.prayer_name to Role.PRIMARY, R.id.prayer_time to Role.ACCENT
+        )
         val day = m.day
         v.setTextViewText(R.id.next_prayer_label, nextLabel(m.lang, day?.isProjected == true))
         if (day == null) {
@@ -174,6 +224,10 @@ internal object WidgetRender {
     fun large(context: Context, m: WidgetModel): RemoteViews {
         val v = RemoteViews(context.packageName, R.layout.prayer_widget_large)
         common(context, v, m)
+        colorStatic(
+            v, m, R.id.hijri_date to Role.ACCENT, R.id.gregorian_date to Role.SECONDARY,
+            R.id.next_prayer_label to Role.ACCENT_SOFT
+        )
         v.setTextViewText(R.id.hijri_date, hijri(context, m.isArabic))
         v.setTextViewText(R.id.gregorian_date, gregorian(m.lang))
         val day = m.day
@@ -197,9 +251,9 @@ internal object WidgetRender {
             }
             v.setTextViewText(nameIds[r], if (p < 0) sunriseName(m.lang) else prayerName(p, m.lang))
             v.setTextViewText(timeIds[r], label)
-            v.setTextColor(nameIds[r], if (isNext) GOLD else SOFT_WHITE)
-            v.setTextColor(timeIds[r], if (isNext) GOLD else WHITE)
-            v.setInt(rowIds[r], "setBackgroundResource", if (isNext) R.drawable.widget_next_col else 0)
+            color(v, nameIds[r], if (isNext) Role.ACCENT else Role.SECONDARY, m)
+            color(v, timeIds[r], if (isNext) Role.ACCENT else Role.PRIMARY, m)
+            v.setInt(rowIds[r], "setBackgroundResource", if (isNext) highlight(m) else 0)
         }
         return v
     }

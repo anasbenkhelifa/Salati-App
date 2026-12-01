@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#103B5C</color>
+    <!-- Material You widget style. Fallbacks for API < 31 (never shown there:
+         the style is only offered on Android 12+); values-v31 maps them to
+         the wallpaper-derived system palette, values-night-v31 to dark. -->
+    <color name="widget_you_bg">#F4F2FA</color>
+    <color name="widget_you_primary">#1B1B21</color>
+    <color name="widget_you_secondary">#46464F</color>
+    <color name="widget_you_accent">#3D5BA9</color>
+    <color name="widget_you_accent_soft">#5A74C2</color>
+    <color name="widget_you_highlight">#DCE1FF</color>
 </resources>

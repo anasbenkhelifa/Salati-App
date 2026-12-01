@@ -90,6 +90,10 @@ object NativePrefs {
             }
             wanted += "flutter.hijri_offset"
             wanted += "flutter.hijri_maghrib_rollover"
+            // Live Update chip and widget style (read by the countdown/widget)
+            wanted += "flutter.live_update_enabled"
+            wanted += "flutter.live_update_minutes"
+            wanted += "flutter.widget_material_you"
 
             val editor = dst.edit().clear()
             for ((key, value) in src.all) {

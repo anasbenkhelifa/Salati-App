@@ -394,6 +394,8 @@ const Map<String, Map<String, String>> _strings = {
     'watchTipsWearOsDesc': 'تُنقل إشعارات صلاتي تلقائيًا. تحقّق في تطبيق الساعة ← الإشعارات من أن «صلاتي» غير محظور.',
     'watchTipsOther': 'أساور وساعات أخرى',
     'watchTipsOtherDesc': 'في تطبيقات مثل Mi Fitness وZepp وHuawei Health، فعّل إشعارات «صلاتي» من قائمة التطبيقات. عدّاد الصلاة الدائم لا يظهر عادةً على الساعة، أما تنبيهات وقت الصلاة فتظهر.',
+    'widgetMaterialYou': 'ألوان الودجت من الخلفية',
+    'widgetMaterialYouDesc': 'تتبع الودجات ألوان خلفية الشاشة والوضع الداكن (Material You)',
   },
   'en': {
     'qibla': 'Qibla',
@@ -785,6 +787,8 @@ const Map<String, Map<String, String>> _strings = {
     'watchTipsWearOsDesc': 'Salati notifications are bridged automatically. In the watch app → Notifications, check that Salati isn\'t blocked.',
     'watchTipsOther': 'Other bands and watches',
     'watchTipsOtherDesc': 'In apps like Mi Fitness, Zepp or Huawei Health, enable Salati in the app notification list. The ongoing countdown usually isn\'t shown on the watch, but prayer-time alerts are.',
+    'widgetMaterialYou': 'Wallpaper colours for widgets',
+    'widgetMaterialYouDesc': 'Widgets follow your wallpaper colours and dark mode (Material You)',
   },
   'fr': {
     'qibla': 'Qibla',
@@ -1176,6 +1180,8 @@ const Map<String, Map<String, String>> _strings = {
     'watchTipsWearOsDesc': 'Les notifications de Salati sont relayées automatiquement. Dans l\'appli de la montre → Notifications, vérifiez que Salati n\'est pas bloqué.',
     'watchTipsOther': 'Autres bracelets et montres',
     'watchTipsOtherDesc': 'Dans des applis comme Mi Fitness, Zepp ou Huawei Santé, activez Salati dans la liste des notifications. Le compte à rebours permanent n\'apparaît généralement pas sur la montre, mais les alertes de prière si.',
+    'widgetMaterialYou': 'Couleurs du fond d\'écran pour les widgets',
+    'widgetMaterialYouDesc': 'Les widgets suivent les couleurs du fond d\'écran et le mode sombre (Material You)',
   },
 };
 
