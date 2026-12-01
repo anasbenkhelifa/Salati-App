@@ -9,6 +9,7 @@ import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/services/devotion_counters.dart';
 import 'app_sheet.dart';
+import 'liquid_segmented.dart';
 
 /// Tasbih counter: SubhanAllah, Alhamdulillah, Allahu Akbar (33 each,
 /// moving on by itself) or a free count. A light tick on each tap, a strong
@@ -104,25 +105,24 @@ class _TasbihSheetState extends State<TasbihSheet> {
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
                 child: Column(
                   children: [
-                    // Phrase picker
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
+                    // Phrase picker: a liquid segmented control (2x2 on
+                    // phones, one column at large text sizes)
+                    LiquidSegmented<TasbihPhrase>(
+                      key: const ValueKey('tasbihPhrasePicker'),
+                      segments: [
                         for (final p in TasbihPhrase.values)
-                          ChoiceChip(
-                            label: Text(_phraseName(context, p)),
-                            selected: s.phrase == p,
-                            onSelected: (_) {
-                              // Re-tapping the selected chip must not wipe
-                              // the count
-                              if (s.phrase == p) return;
-                              HapticFeedback.selectionClick();
-                              _set(s.withPhrase(p));
-                            },
+                          LiquidSegment(
+                            value: p,
+                            label: _phraseName(context, p),
                           ),
                       ],
+                      selected: s.phrase,
+                      // Only called for a different phrase: re-tapping the
+                      // selected one never wipes the count
+                      onChanged: (p) {
+                        HapticFeedback.selectionClick();
+                        _set(_state.withPhrase(p));
+                      },
                     ),
                     const SizedBox(height: 20),
                     // The big tap area
@@ -167,37 +167,38 @@ class _TasbihSheetState extends State<TasbihSheet> {
                       ),
                     ),
                     const SizedBox(height: 20),
-                    // Target, then reset on its own line (long labels such
-                    // as French "Remettre à zéro" at 2x text can't squeeze
-                    // the chips)
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 8,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          t(context, 'tasbihTarget'),
-                          style: TextStyle(
-                            color: AppTheme.currentTextSecondary,
-                            fontSize: 13,
-                          ),
-                        ),
-                        for (final target in TasbihState.targets)
-                          ChoiceChip(
-                            label: Text(target == 0
-                                ? t(context, 'tasbihNoLimit')
-                                : westernDigits('$target')),
-                            selected: s.target == target,
-                            onSelected: (_) {
-                              // Re-tapping the selected chip must not wipe
-                              // the count
-                              if (s.target == target) return;
-                              HapticFeedback.selectionClick();
-                              _set(s.withTarget(target));
-                            },
-                          ),
-                      ],
+                    // Target: a small caption over a segmented control,
+                    // then reset on its own line
+                    Text(
+                      t(context, 'tasbihTarget'),
+                      style: TextStyle(
+                        color: AppTheme.currentTextSecondary,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 340),
+                      child: LiquidSegmented<int>(
+                        key: const ValueKey('tasbihTargetPicker'),
+                        semanticLabel: t(context, 'tasbihTarget'),
+                        segments: [
+                          for (final target in TasbihState.targets)
+                            LiquidSegment(
+                              value: target,
+                              label: target == 0
+                                  ? t(context, 'tasbihNoLimit')
+                                  : westernDigits('$target'),
+                            ),
+                        ],
+                        selected: s.target,
+                        // Only called for a different target: re-tapping
+                        // the selected one never wipes the count
+                        onChanged: (target) {
+                          HapticFeedback.selectionClick();
+                          _set(_state.withTarget(target));
+                        },
+                      ),
                     ),
                     const SizedBox(height: 8),
                     TextButton.icon(
