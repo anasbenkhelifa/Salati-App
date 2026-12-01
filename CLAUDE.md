@@ -128,6 +128,8 @@ Prayer times are calculated **entirely offline** using the `adhan` Dart package.
 - Above 48° latitude an angle-based high-latitude rule is applied; polar day/night falls back to the nearest computable latitude.
 - `cached_prayer_times_by_date` holds ~180 days (from yesterday) built on a background isolate (`computePrayerTimesByDateInBackground`).
 - Country → method / Asr school defaults live in `PrayerMethodResolver`; they apply only while the user hasn't chosen manually (`isManualMethod`, `isManualMadhab`).
+- User calculation options: high-latitude rule (`HighLatitudeRuleSetting`), per-prayer minute adjustments (`PrayerTimeAdjustments`, ±30, added on top of a method's own offsets) and the Hijri offset. Every computation path (provider, isolate builder `prayer_cache_builder.dart`, background refresh) must pass all of them.
+- Optional Maghrib Hijri day change (`hijri_maghrib_rollover`) is applied in `HijriDateProvider` and natively in `HijriText`.
 
 ### Android native layer
 
@@ -136,6 +138,10 @@ Prayer times are calculated **entirely offline** using the `adhan` Dart package.
 - `LiveNotification.kt` owns the countdown mode (`live_notification_mode`: 0 off, 1 always, 2 dynamic) natively, so it behaves the same with the app closed. Dart's `LiveNotificationProvider` only signals changes.
 - `NativePrefs` is the only way native code reads prefs: before the first unlock after a reboot (Direct Boot) it serves a device-protected mirror. Components marked `directBootAware` must not touch credential-encrypted storage directly.
 - `PrayerTimeNotifier` posts the one-shot "prayer time" notification (vibrate mode, late alarms, watch mirroring); `HijriText` and `TimeLabels` format native Hijri dates and times.
+- `MissedAdhanTracker` records which occurrences `scheduleUpcoming` armed and which ones `AdhanAlarmReceiver` delivered; only an armed, undelivered occurrence while the phone was on counts as "missed". `Diagnostics` reports it (and permissions, standby bucket, blocked channels, cache days) to the Reliability screen (`ReliabilityService` / `ReliabilityReport`), with deep links to phone-maker autostart pages.
+- `BackgroundRefreshJob` (JobScheduler, daily) refills the 180-day cache when the app goes unopened: it starts a headless engine on the `@pragma('vm:entry-point') backgroundRefreshMain` in `main.dart` (`refreshPrayerCacheFromSavedSettings`). Keep that pragma — it also keeps the name under `--obfuscate`.
+- Other native surfaces: `PrayerWidgetProvider` / `…SmallProvider` / `…LargeProvider` (three widget sizes, `PrayerWidgetProvider.updateAll`, optional Material You colours via `widget_material_you`), `NextAdhanTileService` (Quick Settings "mute next adhan" for one occurrence), `LiveUpdate` (Android 16 promoted countdown, opt-in `live_update_enabled`), launcher shortcuts (`res/xml/shortcuts.xml` → `LaunchNavigationService`).
+- Per-device native state (`adhan_live_prefs`, the Direct Boot mirror) is excluded from backup in `backup_rules.xml` / `data_extraction_rules.xml`.
 
 The Flutter side communicates via MethodChannels (`ForegroundServiceBridge`, `AdhanAlarmService`). When modifying prayer time cache keys or formats, both sides must stay in sync (`flutter.` prefix; ints are stored as Long).
 
@@ -150,4 +156,4 @@ Notification ids: 1001 countdown, 1002 adhan playing, 3001 Kahf, 3100+ pre-adhan
 
 - `test/helpers/ui_harness.dart` pumps real screens/sheets with a locale, screen size, text scale and cached prayer data, without Firebase or platform plugins. It sets `AppTheme.useSystemFontsForTesting`.
 - `test/prayer_correctness_test.dart` covers DST days, high/polar latitudes, renamed timezones, `PrayerSchedule`, country defaults and the background-isolate cache. Run it under a second `TZ` as well.
-- Native Kotlin code has no unit tests here; verify it with `flutter build apk` and on a device (reboot while locked, exact-alarm permission off, vibrate mode, Android 7 and 15+).
+- Native pure logic (occurrence selection, cache parsing, live-notification window, missed-adhan detection) has JVM unit tests in `android/app/src/test/` (`cd android && ./gradlew testDebugUnitTest`). Everything else native: verify with `flutter build apk` and on a device (reboot while locked, exact-alarm permission off, vibrate mode, Android 7 and 15+).
