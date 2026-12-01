@@ -457,6 +457,44 @@ class AppTourService {
   }
 
   /// Show a single coach mark step and wait for the user to advance.
+  static const double _focusPadding = 8;
+
+  /// Where a step's card fits. tutorial_coach_mark puts a bottom card at
+  /// the target's centre + 0.6 × its height + the focus padding (a top card
+  /// mirrors that) and never checks the screen edge: on a small phone with
+  /// large text the Qibla card ran under the navigation bar, Next hidden.
+  /// Keep the preferred side when the card fits there, else the other side,
+  /// else pin it just above the system bar (over the target's lower part).
+  static ({ContentAlign align, CustomTargetContentPosition? custom})
+  _cardPlacement(BuildContext context, GlobalKey key, ContentAlign preferred) {
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return (align: preferred, custom: null);
+    final media = MediaQuery.of(context);
+    final targetTop = box.localToGlobal(Offset.zero).dy;
+    final centre = targetTop + box.size.height / 2;
+    final halo = box.size.height * 0.6 + _focusPadding;
+    final below = media.size.height - media.padding.bottom - (centre + halo);
+    final above = (centre - halo) - media.padding.top;
+    // Card height at 1.0x (≈200dp) plus TargetContent's padding; the card
+    // clamps its text scale to 1.4.
+    final needed = 240 * media.textScaler.scale(1).clamp(1.0, 1.4);
+
+    final preferTop = preferred == ContentAlign.top;
+    if ((preferTop ? above : below) >= needed) {
+      return (align: preferred, custom: null);
+    }
+    if ((preferTop ? below : above) >= needed) {
+      return (
+        align: preferTop ? ContentAlign.bottom : ContentAlign.top,
+        custom: null,
+      );
+    }
+    return (
+      align: ContentAlign.custom,
+      custom: CustomTargetContentPosition(bottom: media.padding.bottom + 8),
+    );
+  }
+
   static Future<void> _showSingleStep(
     BuildContext context, {
     required GlobalKey key,
@@ -472,6 +510,7 @@ class AppTourService {
 
     HapticFeedback.selectionClick();
     final completer = Completer<void>();
+    final placement = _cardPlacement(context, key, contentAlign);
 
     final tutorial = TutorialCoachMark(
       targets: [
@@ -483,10 +522,11 @@ class AppTourService {
           enableTargetTab: true,
           shape: ShapeLightFocus.RRect,
           radius: 20,
-          paddingFocus: 8,
+          paddingFocus: _focusPadding,
           contents: [
             TargetContent(
-              align: contentAlign,
+              align: placement.align,
+              customPosition: placement.custom,
               builder: (context, controller) {
                 return _buildTooltipCard(
                   stepIndex: stepIndex,
