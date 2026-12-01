@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:adhan_app/data/services/reliability_service.dart';
 import 'package:adhan_app/domain/providers/hijri_date_provider.dart';
+import 'package:adhan_app/domain/providers/prayer_times_api_provider.dart';
 import 'package:adhan_app/presentation/screens/controls_screen.dart';
 import 'package:adhan_app/presentation/screens/prayer_times_screen.dart';
 import 'package:adhan_app/presentation/screens/reliability_screen.dart';
@@ -138,7 +139,13 @@ void main() {
     await settle(tester);
     expect(find.text('All good'), findsOneWidget);
     expect(find.text('Next adhan'), findsOneWidget);
-    expect(find.textContaining('11:58'), findsOneWidget);
+    // Shown at the prayer location (the test machine may be in another zone)
+    final at = PrayerTimesApiProvider.instance.locationWallClock(
+      DateTime(now.year, now.month, now.day, 23, 58),
+    );
+    final hour12 = at.hour % 12 == 0 ? 12 : at.hour % 12;
+    final shown = '$hour12:${at.minute.toString().padLeft(2, '0')}';
+    expect(find.textContaining(shown), findsOneWidget);
     expect(find.text('179'), findsOneWidget);
     expect(find.text('Fix'), findsNothing);
   });
