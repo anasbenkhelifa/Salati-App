@@ -20,7 +20,7 @@ import java.util.Locale
  */
 object HijriText {
     private val monthsAr = arrayOf(
-        "محرم", "صفر", "ربيع الأول", "ربيع الثاني",
+        "محرم", "صفر", "ربيع الأول", "ربيع الآخر",
         "جمادى الأولى", "جمادى الآخرة", "رجب", "شعبان",
         "رمضان", "شوال", "ذو القعدة", "ذو الحجة"
     )
@@ -49,11 +49,11 @@ object HijriText {
             val m = json.optInt("month", 0)
             val y = json.optInt("year", 0)
             if (d <= 0 || m !in 1..12 || y <= 0) return null
-            return Parts(
-                d, m, y,
-                json.optString("monthNameAr", "").ifEmpty { monthsAr[m - 1] },
-                json.optString("monthNameEn", "").ifEmpty { monthsEn[m - 1] }
-            )
+            // Month names from our own lists (the app's hijriMonthN strings),
+            // not the cached monthNameAr/En: those come from the Hijri
+            // package ("جمادى الثاني", "Jumada Al-Thani") and differed from
+            // what the app shows.
+            return Parts(d, m, y, monthsAr[m - 1], monthsEn[m - 1])
         }
 
         try {
