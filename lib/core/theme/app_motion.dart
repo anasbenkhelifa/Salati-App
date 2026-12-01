@@ -37,6 +37,16 @@ class AppMotion {
   /// Symmetric in-out for looping/breathing animations.
   static const Curve breathe = Curves.easeInOut;
 
+  // ===== Springs (liquid controls) =====
+  /// Liquid pill/knob settling on its new position: a small, quick
+  /// overshoot, like a drop of water coming to rest.
+  static final SpringDescription liquidSettle =
+      SpringDescription.withDampingRatio(mass: 1, stiffness: 420, ratio: 0.66);
+
+  /// Press swell of a knob or lens (springier, settles fast).
+  static final SpringDescription liquidPress =
+      SpringDescription.withDampingRatio(mass: 1, stiffness: 650, ratio: 0.55);
+
   // ===== Stagger =====
   /// Delay between cascading list/card entrances.
   static const Duration staggerStep = Duration(milliseconds: 40);
