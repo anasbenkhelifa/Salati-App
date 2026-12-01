@@ -15,18 +15,18 @@ class NotificationManager extends StatefulWidget {
   const NotificationManager({super.key, required this.child});
 
   /// Global access to notification manager state
-  static _NotificationManagerState? of(BuildContext context) {
-    return context.findAncestorStateOfType<_NotificationManagerState>();
+  static NotificationManagerState? of(BuildContext context) {
+    return context.findAncestorStateOfType<NotificationManagerState>();
   }
 
   /// Static instance for global access (set when state is created)
-  static _NotificationManagerState? instance;
+  static NotificationManagerState? instance;
 
   @override
-  State<NotificationManager> createState() => _NotificationManagerState();
+  State<NotificationManager> createState() => NotificationManagerState();
 }
 
-class _NotificationManagerState extends State<NotificationManager>
+class NotificationManagerState extends State<NotificationManager>
     with WidgetsBindingObserver {
   final LiveNotificationProvider _notificationProvider =
       LiveNotificationProvider();
