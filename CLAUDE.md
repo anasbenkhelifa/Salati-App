@@ -22,7 +22,10 @@ flutter analyze
 flutter test
 
 # Run a single test file
-flutter test test/services_test.dart
+flutter test test/prayer_correctness_test.dart
+
+# Timezone-sensitive tests: also run them under another device timezone
+TZ=Europe/Paris flutter test test/prayer_correctness_test.dart
 
 # Generate app icons (after changing assets/icon_source/)
 flutter pub run flutter_launcher_icons
@@ -36,7 +39,7 @@ flutter pub run flutter_launcher_icons
 
 | Layer | Path | Responsibility |
 |---|---|---|
-| Core | `lib/core/` | Localization, theme, tour, constants |
+| Core | `lib/core/` | Localization, theme, tour |
 | Data | `lib/data/` | Services and models — prayer calc, notifications, location, adhan audio |
 | Domain | `lib/domain/providers/` | ChangeNotifier singletons exposed to UI |
 | Presentation | `lib/presentation/` | Screens and widgets |
@@ -64,6 +67,11 @@ Other singletons follow the same `ClassName.instance` pattern: `AppThemeProvider
 
 A `FloatingNavBar` syncs with the `PageController`. Pages are wrapped in `_KeepAlivePage` to preserve state on swipe.
 
+- Each page is wrapped in the locale's `Directionality` (Arabic is RTL); the swipe order stays the same.
+- System back on any tab returns to Home first; only Home lets the app close. Predictive back is enabled in the manifest, so use `PopScope`, never `WillPopScope`.
+- While the tour runs (`AppTourService.running`, a `ValueNotifier`), swiping and back are disabled; listen to the notifier, don't read it once in `build`.
+- The nav bar sits above the system navigation inset and is capped to the 600dp content width on tablets/foldables.
+
 ### Glassmorphism rendering
 
 There is NO screen-wide `BackdropFilter`. The frosted look is achieved without per-frame blur:
@@ -81,13 +89,35 @@ Use the `t(context, 'key')` helper everywhere. Never hardcode display strings.
 
 ```dart
 Text(t(context, 'fajr'))
+Text(tf(context, 'versionLabel', {'version': v}))   // {placeholder} substitution
+tLang('fr', 'fajr')                                  // no BuildContext available
 ```
 
-All numbers shown in the UI must be passed through `westernDigits(string)` from `lib/core/localization/western_digits.dart` — this enforces Western (0-9) digits even when the locale is Arabic.
+- Services and providers never return display text: they return localization keys or error codes (e.g. `errorMessage = 'locationPermissionDenied'`, `addCustomAdhan()` → `'fileTooLong'`) and the UI calls `t()`.
+- Key families are built dynamically: `method_<CalculationMethodId.name>`, `event_<IslamicEvent.name>`, `hijriMonth1`…`hijriMonth12`, `adhan_<id>`. Adding an enum value requires its keys in all three languages; `test/localization_keys_test.dart` enforces this, along with every `t()` key existing in ar/en/fr with matching placeholders.
+- Times: `formatPrayerClock(context, time: …)` / `formatPrayerClock(context, hhmm: …)` (`prayer_clock.dart`) follows the device's 12/24-hour setting (ص/م in Arabic). Hijri dates: `formatHijriDate(context, d, m, y)`.
+- The saved language is loaded in `main()` before `runApp`, so the first frame already has the right direction.
+
+All numbers shown in the UI must be passed through `westernDigits(string)` from `lib/core/localization/western_digits.dart` — this enforces Western (0-9) digits even when the locale is Arabic. Native surfaces do the same (`String.format(Locale.US, …)`, `TimeLabels`).
 
 ### Theme
 
-`AppTheme` (in `lib/core/theme/app_theme.dart`) defines static color constants for five themes: Night, Light, Islamic (blue), Islamic Green, and Special. Use `AppTheme.currentXxx` accessors (e.g., `AppTheme.currentTextPrimary`, `AppTheme.currentSurface`) — never reference theme-specific colors directly in widgets.
+`AppTheme` (in `lib/core/theme/app_theme.dart`) defines static color constants for five themes: Night, Light, Islamic (blue), Islamic Green, and Special (kept in code but intentionally not offered in the theme picker). Use `AppTheme.currentXxx` accessors (e.g., `AppTheme.currentTextPrimary`, `AppTheme.currentSurface`) — never reference theme-specific colors (or `Colors.red/amber/grey…`) directly in widgets.
+
+- Text/icons on an accent fill: `AppTheme.currentOnAccent` / `currentOnAccentGradient` / `onColor(bg)` (white on the gold accent is unreadable).
+- Semantic colours: `currentSuccess`, `currentDanger`, `currentCaution`, `currentTextMuted`, `currentSunrise`, `currentEidColor`, `currentRamadanColor`, `currentEventColor`, `currentSheetBackground`, `currentElevatedSurface`, … A test checks text colours reach 4.5:1 contrast in Light and Night.
+- Status/navigation bar icon brightness is set per theme by AppShell.
+
+Fonts (Tajawal, Space Grotesk, Amiri) are **bundled** in `assets/google_fonts/` under the exact filenames `google_fonts` looks up, and runtime fetching is disabled in `main()`. Using a new family or weight means adding its `.ttf` there (`test/bundled_fonts_test.dart` lists the required files).
+
+### UI conventions
+
+- **Sheets:** present with `AppSheet.show(context, builder: …)` and build with `AppSheet` + `SheetHandle` + `SheetHeader`. They handle SafeArea, the keyboard inset (content stays above the keyboard) and scrolling. Show errors inside the sheet, not in a SnackBar (it would render under the sheet).
+- **Ticking time:** never `setState` a whole screen every second. Use `SecondClockMixin` (`second_clock.dart`) and rebuild only the clock widgets via `ValueListenableBuilder`; it pauses off-screen and in the background.
+- **Preference changes** that other screens display: write the pref, then call `UiSettings.notifyChanged()`.
+- **Accessibility:** icon-only controls need a `Semantics` label (with `button`/`checked`/`selected` state) or a tooltip; wrap small controls in `TapTarget` for a 48dp touch area without changing the layout. Honour `MediaQuery.disableAnimationsOf(context)` (reduce motion) for decorative animation.
+- **Text scale:** the app allows up to 2.0×. `test/screen_layout_test.dart` pumps every screen/sheet at 320–412dp widths, ar/en/fr and 1.0–2.0× text scale — run it after layout changes and give long text `maxLines`/`Flexible`/`FittedBox`.
+- **Qibla:** the compass only listens to sensors while the Qibla page is visible and the app is in the foreground (`QiblaProvider.setActive`). The heading is corrected from magnetic to true north with an offline WMM2025 declination model. Phones without a working magnetometer get the numeric bearing instead of a dial.
 
 ### Prayer time calculation
 
@@ -115,3 +145,9 @@ Notification ids: 1001 countdown, 1002 adhan playing, 3001 Kahf, 3100+ pre-adhan
 
 1. Add the key to all three language maps in `lib/core/localization/strings.dart`.
 2. Use `t(context, 'your_key')` in the widget.
+
+### Testing
+
+- `test/helpers/ui_harness.dart` pumps real screens/sheets with a locale, screen size, text scale and cached prayer data, without Firebase or platform plugins. It sets `AppTheme.useSystemFontsForTesting`.
+- `test/prayer_correctness_test.dart` covers DST days, high/polar latitudes, renamed timezones, `PrayerSchedule`, country defaults and the background-isolate cache. Run it under a second `TZ` as well.
+- Native Kotlin code has no unit tests here; verify it with `flutter build apk` and on a device (reboot while locked, exact-alarm permission off, vibrate mode, Android 7 and 15+).
