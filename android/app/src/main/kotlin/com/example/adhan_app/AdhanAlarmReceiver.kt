@@ -174,6 +174,18 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 return
             }
 
+            // Muted from the Quick Settings tile: this one occurrence only
+            if (NextAdhanTileService.isMuted(context, occurrenceKey)) {
+                Log.d(TAG, "Adhan for $occurrenceKey muted from the tile")
+                NativePrefs.native(context).edit().remove("muted_next_occurrence").apply()
+                if (alertMode != "silent") {
+                    PrayerTimeNotifier.post(context, prayerId, prayerTime, headsUp = false)
+                }
+                NextAdhanTileService.requestUpdate(context)
+                return
+            }
+            NextAdhanTileService.requestUpdate(context)
+
             // Handle based on alert mode
             when (alertMode) {
                 "silent" -> {

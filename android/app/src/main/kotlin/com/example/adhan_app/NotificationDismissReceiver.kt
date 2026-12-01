@@ -24,6 +24,10 @@ class NotificationDismissReceiver : BroadcastReceiver() {
             Log.d(TAG, "Notification dismissed - live countdown not wanted now")
             return
         }
+        // Live Update guidance: a dismissed promotion must not come back for
+        // that prayer — re-post the plain countdown instead.
+        AdhanAlarmScheduler.nextOccurrences(context).filterNotNull().minOfOrNull { it.second }
+            ?.let { LiveUpdate.markDismissed(context, it) }
         Log.d(TAG, "Notification dismissed - re-posting live countdown")
         try {
             Compat.startForegroundService(context, Intent(context, AdhanForegroundService::class.java))

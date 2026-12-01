@@ -13,6 +13,7 @@ class MainActivity : FlutterActivity() {
         const val ADHAN_CHANNEL = "com.example.adhan_app/adhan"
         const val ALARM_CHANNEL = "com.example.adhan_app/alarm"
         const val UPDATER_CHANNEL = "com.example.adhan_app/updater"
+        const val NAVIGATION_CHANNEL = "com.example.adhan_app/navigation"
         const val PREFS_NAME = "adhan_live_prefs"
         const val KEY_ENABLED = "live_notification_enabled"
     }
@@ -24,8 +25,33 @@ class MainActivity : FlutterActivity() {
         NativePrefs.mirrorForDirectBoot(this)
     }
 
+    private var navigationChannel: MethodChannel? = null
+
+    /** Page requested by a launcher shortcut / widget (consumed once). */
+    private fun pageFrom(intent: Intent?): String? = intent?.getStringExtra("salati_page")
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // App already running: navigate right away
+        pageFrom(intent)?.let { navigationChannel?.invokeMethod("openPage", it) }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        // Launcher shortcuts → in-app navigation
+        navigationChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NAVIGATION_CHANNEL).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "initialPage" -> {
+                        val page = pageFrom(intent)
+                        intent?.removeExtra("salati_page")
+                        result.success(page)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
         
         // Foreground service channel
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->

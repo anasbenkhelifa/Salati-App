@@ -1061,7 +1061,10 @@ class AdhanForegroundService : Service() {
         /** Chronometer reference instant, or null for no timer. */
         val whenMillis: Long?,
         val countDown: Boolean,
-        val stateKey: String
+        val stateKey: String,
+        /** Promote as an Android 16 Live Update (opt-in, last minutes only). */
+        val promoted: Boolean = false,
+        val lang: String = "en"
     )
 
     /**
@@ -1094,6 +1097,13 @@ class AdhanForegroundService : Service() {
         val status = computePrayerStatus(now, lang, occurrences)
         // Body: prayer name + time (the countdown is the chronometer)
         var body = "${status.prayerName} ${status.prayerTime}"
+        if (NextAdhanTileService.isNextMuted(this)) {
+            body += when (lang) {
+                "ar" -> " • الأذان مكتوم"
+                "fr" -> " • adhan coupé"
+                else -> " • adhan muted"
+            }
+        }
         // Past the pre-calculated horizon the times are projected from an old
         // day (they drift and ignore DST) — say so instead of being silently wrong.
         if (occurrences.any { it?.first?.isProjected == true }) {
@@ -1103,12 +1113,15 @@ class AdhanForegroundService : Service() {
                 else -> " • Open the app to update times"
             }
         }
+        val promoted = LiveUpdate.shouldPromote(this, status.anchorMillis, status.isGrace, now)
         return LiveContent(
             title = title,
             body = body,
             whenMillis = status.anchorMillis,
             countDown = !status.isGrace,
-            stateKey = "$title|$body|${status.anchorMillis}|${status.isGrace}"
+            stateKey = "$title|$body|${status.anchorMillis}|${status.isGrace}|$promoted",
+            promoted = promoted,
+            lang = lang
         )
     }
 
@@ -1245,6 +1258,9 @@ class AdhanForegroundService : Service() {
                 .setChronometerCountDown(content.countDown)
         } else {
             builder.setShowWhen(false)
+        }
+        if (content.promoted && anchor != null) {
+            LiveUpdate.promote(this, builder, anchor, content.lang)
         }
         return builder.build()
     }

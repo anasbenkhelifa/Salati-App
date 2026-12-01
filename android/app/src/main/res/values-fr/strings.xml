@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Affiche la prochaine prière et le compte à rebours</string>
+    <string name="tile_label">Prochain adhan</string>
+    <string name="shortcut_qibla">Qibla</string>
+    <string name="shortcut_times">Horaires</string>
+    <string name="shortcut_reliability">Vérifier l\'adhan</string>
 </resources>

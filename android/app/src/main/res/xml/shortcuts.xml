@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press launcher shortcuts. targetPackage is the applicationId. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="qibla"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_qibla"
+        android:shortcutShortLabel="@string/shortcut_qibla">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.salati.prayer"
+            android:targetClass="com.example.adhan_app.MainActivity">
+            <extra android:name="salati_page" android:value="qibla" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="prayer_times"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_times"
+        android:shortcutShortLabel="@string/shortcut_times">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.salati.prayer"
+            android:targetClass="com.example.adhan_app.MainActivity">
+            <extra android:name="salati_page" android:value="times" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="reliability"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_check"
+        android:shortcutShortLabel="@string/shortcut_reliability">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.salati.prayer"
+            android:targetClass="com.example.adhan_app.MainActivity">
+            <extra android:name="salati_page" android:value="reliability" />
+        </intent>
+    </shortcut>
+</shortcuts>

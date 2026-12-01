@@ -2,4 +2,8 @@
 <resources>
     <string name="app_name">Salati</string>
     <string name="widget_description">Shows next prayer time and countdown</string>
+    <string name="tile_label">Next adhan</string>
+    <string name="shortcut_qibla">Qibla</string>
+    <string name="shortcut_times">Prayer times</string>
+    <string name="shortcut_reliability">Adhan check</string>
 </resources>

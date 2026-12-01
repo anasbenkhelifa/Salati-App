@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">يعرض الصلاة القادمة والعد التنازلي</string>
+    <string name="tile_label">الأذان القادم</string>
+    <string name="shortcut_qibla">القبلة</string>
+    <string name="shortcut_times">مواقيت الصلاة</string>
+    <string name="shortcut_reliability">فحص الأذان</string>
 </resources>

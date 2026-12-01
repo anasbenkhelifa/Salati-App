@@ -18,6 +18,10 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     
+    <!-- Android 16 Live Updates (opt-in "prayer approaching" countdown);
+         normal permission, no prompt -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+
     <!-- Vibration permission for prayer alerts -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
@@ -60,6 +64,10 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Long-press app shortcuts (Qibla, Prayer times, Adhan check) -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
         
         <!-- Foreground Service for live notification + Adhan playback -->
@@ -135,6 +143,30 @@
         </receiver>
         <receiver
             android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver"
+            android:exported="false" />
+
+        <!-- Quick Settings tile: next prayer + mute the next adhan -->
+        <service
+            android:name=".NextAdhanTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_adhan"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <!-- Live Update "Unpin" action -->
+        <receiver
+            android:name=".LiveUpdateReceiver"
+            android:directBootAware="true"
             android:exported="false" />
 
         <!-- Dynamic live-notification mode: shows the countdown when the
