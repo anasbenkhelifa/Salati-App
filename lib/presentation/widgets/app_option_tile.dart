@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import 'glass_container.dart';
+import 'liquid_switch.dart';
 
 /// Enum for trailing widget type
 enum OptionTileTrailing { chevron, switchControl, none, custom }
@@ -197,13 +198,12 @@ class AppOptionTile extends StatelessWidget {
         return Icon(Icons.chevron_right, color: AppTheme.currentTextSecondary);
 
       case OptionTileTrailing.switchControl:
-        return Switch(
-          value: switchValue ?? false,
-          onChanged: enabled ? onSwitchChanged : null,
-          activeThumbColor: AppTheme.currentActiveGlow,
-          activeTrackColor: AppTheme.currentActiveGlow.withValues(alpha: 0.3),
-          inactiveThumbColor: AppTheme.currentSwitchOffThumb,
-          inactiveTrackColor: AppTheme.currentSwitchOffTrack,
+        return Padding(
+          padding: const EdgeInsetsDirectional.only(start: 12),
+          child: LiquidSwitch(
+            value: switchValue ?? false,
+            onChanged: enabled ? onSwitchChanged : null,
+          ),
         );
 
       case OptionTileTrailing.custom:

@@ -24,6 +24,7 @@ import 'package:adhan_app/presentation/widgets/qada_sheet.dart';
 import 'package:adhan_app/presentation/widgets/tasbih_sheet.dart';
 import 'package:adhan_app/presentation/widgets/calculation_options_sheets.dart';
 import 'package:adhan_app/presentation/widgets/reliability_banner.dart';
+import 'package:adhan_app/presentation/widgets/floating_nav_bar.dart';
 
 import 'helpers/ui_harness.dart';
 
@@ -282,6 +283,44 @@ void main() {
       lang: lang,
       size: size,
       textScale: scale,
+    );
+    await settle(tester);
+  }, strictHorizontal: true);
+
+  // The liquid nav bar: lens, bloom and items, swiping between pages and
+  // dragged along the bar, checked strictly.
+  matrix('Floating nav bar', (tester, lang, size, scale) async {
+    final controller = PageController(initialPage: 1);
+    addTearDown(controller.dispose);
+    await pumpUi(
+      tester,
+      Stack(
+        children: [
+          Positioned.fill(
+            child: PageView(
+              controller: controller,
+              children: List.generate(4, (_) => const SizedBox.expand()),
+            ),
+          ),
+          FloatingNavBar(
+            currentIndex: 1,
+            pageController: controller,
+            onTap: (_) {},
+          ),
+        ],
+      ),
+      lang: lang,
+      size: size,
+      textScale: scale,
+    );
+    await settle(tester);
+    controller.animateToPage(3,
+        duration: const Duration(milliseconds: 400), curve: Curves.easeOut);
+    await settle(tester);
+    final bar = find.byType(FloatingNavBar);
+    await tester.dragFrom(
+      tester.getCenter(bar) - const Offset(80, 0),
+      const Offset(140, 0),
     );
     await settle(tester);
   }, strictHorizontal: true);

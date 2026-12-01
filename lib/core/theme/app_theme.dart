@@ -393,6 +393,45 @@ class AppTheme {
       ? const Color(0xFFE0E0E0)
       : Colors.white.withValues(alpha: 0.2);
 
+  // ========== LIQUID GLASS (lenses, knobs, segmented tracks) ==========
+  // Painted, never backdrop-sampled: a translucent body, a specular rim lit
+  // from the top-left and a soft inner sheen (see liquid_glass.dart).
+
+  /// Specular rim light / sheen colour. The Special theme's light is warm.
+  static Color get currentLiquidLight =>
+      isIslamicSpecialMode ? const Color(0xFFFFF0C4) : Colors.white;
+
+  /// Hairline that keeps glass edges readable: a soft warm shade on the
+  /// light theme (white glass on white cards), a dark refraction edge on
+  /// the dark themes.
+  static Color get currentLiquidEdge => isLightMode
+      ? lightTextPrimary.withValues(alpha: 0.10)
+      : Colors.black.withValues(alpha: 0.22);
+
+  /// Body of a clear glass lens or pill (before any accent tint).
+  static Color get currentLiquidBody => isLightMode
+      ? Colors.white.withValues(alpha: 0.55)
+      : Colors.white.withValues(
+          alpha: (isIslamicMode || isIslamicGreenMode || isIslamicSpecialMode)
+              ? 0.10
+              : 0.08,
+        );
+
+  /// Recessed track behind segmented options.
+  static Color get currentLiquidTrack => isLightMode
+      ? lightTextPrimary.withValues(alpha: 0.06)
+      : Colors.white.withValues(alpha: 0.06);
+
+  /// Opaque knob of a switch / selected segment pill on light surfaces.
+  static Color get currentLiquidKnob => isIslamicSpecialMode
+      ? const Color(0xFFFFFBF0)
+      : Colors.white;
+
+  /// Soft drop shadow under knobs and lenses.
+  static Color get currentLiquidShadow => isLightMode
+      ? const Color(0xFF8A7A55).withValues(alpha: 0.22)
+      : Colors.black.withValues(alpha: 0.30);
+
   /// Muted (disabled/silent) icon and its fill.
   static Color get currentMutedIcon => isLightMode
       ? const Color(0xFF757575)
